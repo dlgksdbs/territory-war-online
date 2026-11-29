@@ -23,6 +23,9 @@ import { clamp, lerp, damp, angLerp, angDiff, TAU, mulberry32, smoothstep, joyTo
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+/* 🧊 지금 돌고 있는 배포 버전 — index.html 의 meta[name=build] (서버가 실제 값으로 바꿔 내보낸다).
+   화면·콘솔에서 옛 코드가 돌고 있는지 바로 확인할 수 있다. */
+const BUILD_TAG = ((document.querySelector('meta[name="build"]') || {}).content || '').trim();
 
 /* 시점 감도 — 예전보다 조금 더 민첩하게 (1.4배) */
 /* 시점 감도 — 2026-11-26: 전체화면에서 "감도도 조금 빠르게" 요청으로 기본 10% 올리고,
@@ -934,6 +937,8 @@ class App {
     /* 🌫️ 바닥 안개 자락은 PVP 옥타곤에서 끈다 — 지면 가까이에 깔린 거대한 스프라이트가
        링 위를 쓸고 지나가며 '바닥이 선풍기처럼 돈다'로 보였다 (2026-11-29) */
     if (this.world && this.world.setMistHidden) this.world.setMistHidden(true);
+    /* 🖤 PVP — 옥타곤 밖 지면의 반복 텍스처가 만드는 모아레(걸을 때 바닥을 쓸고 가는 흰 부채)를 끈다 */
+    if (this.world && this.world.setRingFloor) this.world.setRingFloor(true);
     if (this.pvp) this.pvp.octagon = { apothem: OCTAGON.apothem };
 
     /* 유닛 렌더러 — 병종별로 상세 슬롯을 넉넉히 잡아 PVP 인원 전원을 풀 디테일로 그린다 */
@@ -946,6 +951,15 @@ class App {
     this.fx.buildShadows(this.battle.units);
 
     const p = this.battle.player;
+    /* ⚔️ 내가 어느 팀으로 들어왔는지 — PVP 는 서버가 정한 진영(ally=청팀 · enemy=홍팀)을
+       그대로 플레이어 유닛에 옮긴다. 이걸 빼먹으면 내가 적군(레드)으로 들어왔을 때
+       p.team 이 'ally' 로 남아, 화면의 적/아군 판정(조준 체력바·이름표 색·타겟 선택)이
+       전부 반대로 뒤집힌다 (2026-11-29 제보: "적군이면 상대 피가 안 보이고 빨간색으로 안 보여"). */
+    p.team = init.team === 'enemy' ? 'enemy' : 'ally';
+    if (this.pvp) this.pvp.myTeam = p.team;
+    /* 🎨 유닛 옷색도 '내 기준'으로 — 같은 팀은 파랑, 상대 팀은 빨강.
+       적군(레드)으로 참가해도 눈앞의 상대가 항상 빨간 적으로 보인다. */
+    if (this.unitRenderer) this.unitRenderer.myTeam = p.team;
     p.x = init.spawn ? init.spawn.x : 0;
     p.z = init.spawn ? init.spawn.z : -9;
     p.yaw = init.spawn ? init.spawn.yaw : 0;
@@ -985,6 +999,7 @@ class App {
     if (this.octagon) { try { this.octagon.dispose(); } catch (e) { /* noop */ } this.octagon = null; }
     if (this.world && this.world.rune) this.world.rune.visible = true;
     if (this.world && this.world.setMistHidden) this.world.setMistHidden(false);
+    if (this.world && this.world.setRingFloor) this.world.setRingFloor(false);
     this.state = 'home';
     this.paused = true;
     this.camMode = 'fp';
@@ -1850,6 +1865,7 @@ const _v2 = new THREE.Vector3();
 window.__THREE = THREE;
 window.BA = {
   app,
+  build: BUILD_TAG,
   get battle() { return app.battle; },
   /* 🥊 PVP 옥타곤 링 정보 (테스트·디버그) */
   oct: () => (app.octagon ? app.octagon.info() : null),
@@ -2201,5 +2217,8 @@ window.BA = {
 window.addEventListener('error', (e) => {
   console.error('PAGE_ERROR', e.message, e.filename, e.lineno);
 });
+
+/* 🧊 배포 버전을 콘솔·화면 어디서든 확인할 수 있게 ("폰에 옛 코드가 도는지" 판별용) */
+if (BUILD_TAG) console.log('BATTLE ARENA build ' + BUILD_TAG);
 
 export { app };

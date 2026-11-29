@@ -3552,6 +3552,35 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8'
 };
 
+/* =============================================================================
+   🧊 캐시 무효화 — "배포했는데 폰에서는 똑같아" (2026-11-29 제보)
+   -----------------------------------------------------------------------------
+   · public 의 html/js/css 중 가장 최근 수정 시각 + 전체 크기로 배포 버전을 만든다.
+   · index.html 의 __BUILD__ 토큰을 이 값으로 바꿔 내보낸다 → 스크립트·스타일·메타가
+     모두 ?v=새버전 으로 요청되므로, 폰 브라우저에 옛 파일이 남아 있어도 새로 받는다.
+   · HTML/JS/CSS 는 no-store + no-cache + must-revalidate (프록시·웹뷰 캐시까지 차단).
+   ============================================================================= */
+function computeBuild() {
+  let newest = 0, sizeSum = 0;
+  const walk = (dir) => {
+    let list;
+    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+    for (const d of list) {
+      const p = path.join(dir, d.name);
+      if (d.isDirectory()) { walk(p); continue; }
+      if (!/\.(html|js|css|webmanifest)$/.test(d.name)) continue;
+      try {
+        const st = fs.statSync(p);
+        if (st.mtimeMs > newest) newest = st.mtimeMs;
+        sizeSum += st.size;
+      } catch (e) { /* noop */ }
+    }
+  };
+  walk(PUBLIC_DIR);
+  return Math.round(newest).toString(36) + (sizeSum % 0xfffff).toString(36);
+}
+const BUILD = computeBuild();
+
 function serveStatic(req, res) {
   const url = new URL(req.url, 'http://localhost');
   let pathname = decodeURIComponent(url.pathname);
@@ -3588,15 +3617,26 @@ function sendFile(filePath, res, depth) {
       return;
     }
     if (err) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end('찾을 수 없는 페이지입니다.');
       return;
     }
     const ext = path.extname(filePath).toLowerCase();
-    const noCache = ext === '.html' || ext === '.js' || ext === '.css';
+    /* 🧊 HTML 은 배포 버전 토큰을 실제 값으로 바꿔 내보낸다 */
+    if (ext === '.html') data = Buffer.from(String(data).replace(/__BUILD__/g, BUILD), 'utf8');
+    /* 🧊 모듈 안의 상대 import 까지 버전을 붙인다 — ES 모듈은 한 파일만 옛것이어도
+       통째로 옛 코드가 돌기 때문에, 모든 모듈 URL 이 배포마다 바뀌어야 확실하다. */
+    if (ext === '.js' && String(data).indexOf("from './") >= 0) {
+      data = Buffer.from(String(data).replace(
+        /(\bfrom\s*['"])(\.\/[A-Za-z0-9_.\-]+\.js)(['"])/g,
+        '$1$2?v=' + BUILD + '$3'
+      ), 'utf8');
+    }
+    const noCache = ext === '.html' || ext === '.js' || ext === '.css' || ext === '.webmanifest';
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': noCache ? 'no-cache' : 'public, max-age=3600',
+      'Cache-Control': noCache ? 'no-store, no-cache, must-revalidate, max-age=0' : 'public, max-age=3600',
+      ...(noCache ? { Pragma: 'no-cache', Expires: '0' } : null),
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer'
     });
@@ -3733,6 +3773,7 @@ module.exports = {
   NATIONS,
   SIM,
   DUR,
+  BUILD,
   TUNING: SIM,
   SKIRMISH,
   rooms,

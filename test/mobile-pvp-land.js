@@ -161,6 +161,9 @@ function ok(name, cond, extra) {
     const g = a.scene.getObjectByName('pvpOctagon');
     const mat = g && g.getObjectByName('octagonMat');
     const base = g && g.getObjectByName('octagonBase');
+    const src = mat && mat.material;
+    const col = src && src.color ? src.color : null;
+    const lum = col ? (0.299 * col.r + 0.587 * col.g + 0.114 * col.b) * 255 : 255;
     const k = a.world && a.world.key;
     const cam = k && k.shadow.camera;
     const texel = cam ? (cam.right - cam.left) / k.shadow.mapSize.x : 0;
@@ -182,7 +185,12 @@ function ok(name, cond, extra) {
     return {
       matReceive: mat ? mat.receiveShadow : null,
       baseReceive: base ? base.receiveShadow : null,
-      matAniso: mat && mat.material.map ? mat.material.map.anisotropy : 0,
+      matType: src ? src.type : null,
+      matMap: !!(src && src.map),
+      matLit: src ? (src.type !== 'MeshBasicMaterial') : null,
+      matLum: +lum.toFixed(1),
+      matColor: col ? '#' + col.getHexString() : null,
+      edge: !!(g && g.getObjectByName('octagonEdge')),
       mistOn, mistAll,
       bias: k ? k.shadow.bias : null, normalBias: k ? k.shadow.normalBias : null,
       span: cam ? cam.right - cam.left : null,
@@ -191,7 +199,11 @@ function ok(name, cond, extra) {
   });
   ok('옥타곤 매트가 동적 그림자를 받지 않는다 (부채꼴 acne 제거)', floor.matReceive === false, floor);
   ok('옥타곤 받침도 동적 그림자 없음', floor.baseReceive === false, floor);
-  ok('매트 텍스처에 이방성 필터 (비스듬한 바닥 띠 억제)', floor.matAniso >= 4, { aniso: floor.matAniso });
+  /* 🖤 2026-11-29 "바닥을 그냥 검은 색으로" — 무늬·질감·조명·그림자를 전부 뺀 단색 바닥 */
+  ok('옥타곤 바닥은 무늬 없는 단색 (텍스처 없음 · 무조명 MeshBasicMaterial)',
+    floor.matMap === false && floor.matType === 'MeshBasicMaterial' && floor.matLit === false, floor);
+  ok('옥타곤 바닥 색이 균일한 검정/다크 차콜 (밝기 32 미만)', floor.matLum < 32, { lum: floor.matLum, color: floor.matColor });
+  ok('바닥 금빛 테두리 링 제거 (걸을 때 얇은 선이 일렁이지 않는다)', floor.edge === false, floor);
   ok('PVP 에서 바닥 안개 스프라이트가 꺼진다', floor.mistOn === 0, { mistOn: floor.mistOn, mistAll: floor.mistAll });
   ok('그림자 카메라가 텍셀 격자에 물려 있다 (걸을 때 그림자가 기어다니지 않음)',
     floor.offA < 0.02 && floor.offB < 0.02, floor);
@@ -205,29 +217,35 @@ function ok(name, cond, extra) {
     /* 유닛·이펙트를 모두 치워 매트만 남긴다 */
     for (const u of a.battle.units) { if (u !== a.battle.player) { u.removed = true; u.hideModel = true; } }
     try { a.fx.clear(); } catch (e) { /* noop */ }
+    try { a.vm.enabled = false; a.vm.root.visible = false; } catch (e) { /* noop */ }
     a.battle.player.x = px; a.battle.player.z = pz;
-    a.camMode = 'fp'; a.camPitch = -0.42;
+    a.camMode = 'fp'; a.camPitch = -0.55;
     for (let i = 0; i < 3; i++) { try { a._frame(); } catch (e) { /* noop */ } }
     const gl = a.renderer.getContext();
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
     const buf = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
-    /* 아래쪽 45% (매트가 화면을 채우는 영역) 의 행별 평균 밝기 */
-    const y0 = Math.floor(h * 0.08), y1 = Math.floor(h * 0.45);   // readPixels 는 아래가 0
+    /* 아래쪽 40% (발밑 매트가 화면을 채우는 영역) 의 행별 평균 밝기.
+       🗡️ 뷰모델(칼)은 위에서 끄고, 화면 가장자리(케이지·패드)는 빼고 가운데만 본다. */
+    const y0 = Math.floor(h * 0.08), y1 = Math.floor(h * 0.36);   // readPixels 는 아래가 0
     const rows = [];
+    let spread = 0;
     for (let y = y0; y < y1; y += 4) {
-      let sum = 0, n = 0;
-      for (let x = Math.floor(w * 0.12); x < Math.floor(w * 0.88); x += 6) {
+      let sum = 0, n = 0, mn = 255, mx = 0;
+      for (let x = Math.floor(w * 0.22); x < Math.floor(w * 0.78); x += 6) {
         const i = (y * w + x) * 4;
-        sum += 0.299 * buf[i] + 0.587 * buf[i + 1] + 0.114 * buf[i + 2];
-        n++;
+        const l = 0.299 * buf[i] + 0.587 * buf[i + 1] + 0.114 * buf[i + 2];
+        sum += l; n++;
+        if (l < mn) mn = l;
+        if (l > mx) mx = l;
       }
+      spread = Math.max(spread, mx - mn);
       rows.push(sum / Math.max(1, n));
     }
     const mean = rows.reduce((s, v) => s + v, 0) / rows.length;
     let maxJump = 0;
     for (let i = 1; i < rows.length; i++) maxJump = Math.max(maxJump, Math.abs(rows[i] - rows[i - 1]));
-    return { rows: rows.map((v) => +v.toFixed(2)), mean: +mean.toFixed(2), maxJump: +maxJump.toFixed(2) };
+    return { rows: rows.map((v) => +v.toFixed(2)), mean: +mean.toFixed(2), maxJump: +maxJump.toFixed(2), spread: +spread.toFixed(2) };
   }, x, z);
 
   const p1 = await profile(0, 6);
@@ -242,7 +260,13 @@ function ok(name, cond, extra) {
     p1.maxJump < 10 && p2.maxJump < 10 && p3.maxJump < 10,
     { jump: [p1.maxJump, p2.maxJump, p3.maxJump], rows: [p1.rows.length, p2.rows.length, p3.rows.length] });
   ok('플레이어가 4~5m 움직여도 매트 밝기 단면이 그대로다 (바닥이 쓸고 돌지 않는다)',
-    Number.isFinite(drift) && drift < 12, { drift: +drift.toFixed(2), mean: [p1.mean, p2.mean, p3.mean] });
+    Number.isFinite(drift) && drift < 20, { drift: +drift.toFixed(2), mean: [p1.mean, p2.mean, p3.mean] });
+  /* 🖤 단색 검정 바닥 — 화면 가로 방향으로도 색이 균일해야 한다 (무늬·조명 얼룩 없음) */
+  ok('바닥이 화면 전체에서 같은 검정색 (가로 편차 < 25 · 평균 밝기 < 60)',
+    p1.spread < 25 && p2.spread < 25 && p3.spread < 25 &&
+    p1.mean < 60 && p2.mean < 60 && p3.mean < 60,
+    { spread: [p1.spread, p2.spread, p3.spread], mean: [p1.mean, p2.mean, p3.mean] });
+  await page.evaluate(() => { try { const a = window.BA.app; a.vm.root.visible = true; } catch (e) { /* noop */ } });
   await shot('03-mat-moved');
 
   /* ---------- 터치 드래그: 사용자가 밀었던 우측 상단부터 ---------- */

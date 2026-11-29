@@ -45,10 +45,10 @@ void main() {
   // 지평선 근처 따뜻한 띠
   float band = exp(-pow(abs(d.y) * 7.0, 1.6));
   col += vec3(1.0, 0.62, 0.36) * band * 0.12;
-  // 해 주변 광휘
+  // 해 주변 광휘 (너무 넓게 타지 않게 — 2026-11-29 "화면이 하얗게 덮인다")
   float sd = max(dot(d, normalize(sunDir)), 0.0);
-  col += sunColor * pow(sd, 22.0) * 1.05;
-  col += sunColor * pow(sd, 4.0) * 0.22;
+  col += sunColor * pow(sd, 26.0) * 0.70;
+  col += sunColor * pow(sd, 6.0) * 0.10;
   // 지평선 아래는 어둡게
   col = mix(col, vec3(0.10, 0.12, 0.15), smoothstep(0.0, -0.14, d.y));
   gl_FragColor = vec4(col, 1.0);
@@ -102,13 +102,16 @@ export function buildWorld(scene, renderer) {
   sky.renderOrder = -10;
   scene.add(sky);
 
-  /* 해 광휘 스프라이트 */
+  /* 해 광휘 스프라이트
+     🕵️ 2026-11-29 진단: depthTest:false + 105 크기라 화면을 통째로 하얗게 덮었다
+     (해 쪽을 돌면 바닥까지 하얀 판이 쓸고 지나감). 이제는 지형·철망에 가려지고(depthTest),
+     크기·투명도를 줄여 "해 무리" 정도로만 남긴다. */
   const glowTex = glowTexture('rgba(255,255,245,1)', 'rgba(255,190,110,0.28)');
   const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({
     map: glowTex, color: 0xffd9a0, transparent: true, blending: THREE.AdditiveBlending,
-    depthWrite: false, depthTest: false, fog: false, opacity: 0.72
+    depthWrite: false, depthTest: true, fog: false, opacity: 0.42
   }));
-  sunSprite.scale.set(105, 105, 1);
+  sunSprite.scale.set(58, 58, 1);
   sunSprite.position.copy(SUN_DIR).multiplyScalar(360);
   sunSprite.renderOrder = -9;
   scene.add(sunSprite);
@@ -133,7 +136,7 @@ export function buildWorld(scene, renderer) {
     m.scale.set(s, s * (low ? 0.4 : 0.28), 1);
     m.renderOrder = -8;
     scene.add(m);
-    clouds.push({ m, speed: 0.35 + rng() * 0.7, a, r });
+    clouds.push({ m, speed: 0.35 + rng() * 0.7, a, r, low, baseOp: m.material.opacity });
   }
 
   /* ------------------------------------------------------ 원경 산맥 */
@@ -537,6 +540,33 @@ void main(){
   terrain.receiveShadow = true;
   scene.add(terrain);
   out.terrain = terrain;
+
+  /* 🖤 PVP 링 모드 — 옥타곤 밖 지면의 타일 텍스처가 비스듬히 보이며 만드는 '모아레'를 없앤다.
+     🕵️ 2026-11-29 진단: 화면을 쓸고 돌던 하얀 '선풍기 날'의 정체가 이 모아레였다.
+     200m 지면에 반복되는 흙·자갈 텍스처를 눈높이에서 비스듬히 보면 간섭무늬가 생기고,
+     플레이어가 움직이면 그 무늬가 바닥을 쓸고 지나간다. PVP 에서는 무늬 없는 단색 지면으로 바꾼다. */
+  let ringFloorMat = null;
+  out.setRingFloor = (on) => {
+    if (on) {
+      if (!ringFloorMat) {
+        ringFloorMat = new THREE.MeshStandardMaterial({
+          color: 0x211d18, roughness: 1.0, metalness: 0.0, envMapIntensity: 0.04,
+          vertexColors: true
+        });
+      }
+      if (terrain.material !== ringFloorMat) terrain.material = ringFloorMat;
+      dais.visible = false;          // 돌테·젖은 흙 원판도 텍스처 모아레 원인 → PVP 에서는 끔
+      wet.visible = false;
+      /* 지평선에 낮게 깔린 거대한 노을 구름(스프라이트)은 링 가장자리를 하얗게 덮는다.
+         PVP 에서는 옅게 줄여, 바닥·케이지 위로 흰 판이 쓸고 지나가지 않게 한다. */
+      for (const cl of clouds) if (cl.low) cl.m.material.opacity = cl.baseOp * 0.35;
+    } else {
+      if (terrain.material !== terrainMat) terrain.material = terrainMat;
+      dais.visible = true;
+      wet.visible = true;
+      for (const cl of clouds) cl.m.material.opacity = cl.baseOp;
+    }
+  };
 
   /* 아레나 바닥 원형 석판 테두리 (발디딤) — 매트처럼 무광
      🧽 지형 기복에 맞춰 정점을 붙인다 — 예전엔 평평한 링이 지면 위/아래를 드나들며

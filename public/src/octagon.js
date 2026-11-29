@@ -1,7 +1,7 @@
 /* =============================================================================
    octagon.js — 🥊 PVP 전용 UFC 옥타곤 링 무대
    -----------------------------------------------------------------------------
-   · 살짝 올라온 8각형 매트(중앙 원·라인 마킹) + 8 모서리 기둥·패드 + 철망 케이지
+   · 살짝 올라온 8각형 매트 + 8 모서리 기둥·패드 + 철망 케이지
    · 경기장 조명 느낌은 발광 판·헤일로로 (실제 조명 추가 없이 가볍게)
    · 드로우콜을 아끼려고 기둥·패드·레일·철망은 InstancedMesh 로 묶는다
    · PVP 전투에 들어갈 때만 장면에 붙이고, 나가면 통째로 걷어낸다
@@ -11,74 +11,23 @@ import * as THREE from 'three';
 import { OCTAGON, octagonMatTop, octagonMatBottom } from './ground.js';
 import { makeCanvas } from './textures.js';
 
-/* 매트 바닥 텍스처 — 8각 아웃라인 + 중앙 원 + 라인 마킹 */
-function matTexture() {
-  const S = 512;
-  const c = makeCanvas(S, S);
-  const g = c.getContext('2d');
-  const cx = S / 2, R = S / 2;
-  const grad = g.createRadialGradient(cx, cx * 0.82, S * 0.04, cx, cx, R);
-  grad.addColorStop(0, '#242a33');
-  grad.addColorStop(0.55, '#1a1f26');
-  grad.addColorStop(1, '#12161b');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 2400; i++) {
-    const x = Math.random() * S, y = Math.random() * S;
-    /* 🧽 반짝임 제거 — 예전엔 흰 점(알파 0.03)이 매트 위에서 조명을 받아
-       먼지처럼 반짝였다. 이제는 '살짝 밝은 얼룩' 정도로만 남긴다 */
-    g.fillStyle = 'rgba(255,255,255,' + (0.003 + Math.random() * 0.009).toFixed(3) + ')';
-    g.fillRect(x, y, 1.4, 1.4);
-  }
-  const oct = (rad) => {
-    g.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const x = cx + Math.sin(a) * rad, y = cx + Math.cos(a) * rad;
-      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
-    }
-    g.closePath();
-  };
-  g.lineWidth = 4;
-  g.strokeStyle = 'rgba(214,226,240,0.55)';
-  oct(R * 0.955);
-  g.stroke();
-  g.lineWidth = 2;
-  g.strokeStyle = 'rgba(214,226,240,0.22)';
-  oct(R * 0.90);
-  g.stroke();
-  g.lineWidth = 3;
-  g.strokeStyle = 'rgba(226,236,248,0.58)';
-  g.beginPath(); g.arc(cx, cx, R * 0.155, 0, Math.PI * 2); g.stroke();
-  g.lineWidth = 1.4;
-  g.strokeStyle = 'rgba(226,236,248,0.22)';
-  g.beginPath(); g.arc(cx, cx, R * 0.115, 0, Math.PI * 2); g.stroke();
-  /* 중앙 표식 — 작은 원 두 개 (UFC 매트의 센터 로고 자리) */
-  g.fillStyle = 'rgba(228,238,250,0.16)';
-  g.beginPath(); g.arc(cx, cx, R * 0.030, 0, Math.PI * 2); g.fill();
-  /* 8방향 짧은 틱 — 매트 라인 마킹 */
-  g.strokeStyle = 'rgba(214,226,240,0.16)';
-  g.lineWidth = 2.5;
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    g.beginPath();
-    g.moveTo(cx + Math.sin(a) * R * 0.19, cx + Math.cos(a) * R * 0.19);
-    g.lineTo(cx + Math.sin(a) * R * 0.27, cx + Math.cos(a) * R * 0.27);
-    g.stroke();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
+/* 🖤 매트 바닥 — 무늬·질감·조명·그림자를 전부 뺀 균일한 단색.
+   (2026-11-29 실기기 제보: "움직일 때마다 바닥이 선풍기처럼 돈다" → "바닥을 그냥 검은 색으로 바꿔줘")
+   텍스처·마킹·중앙 원이 없고, MeshBasicMaterial 이라 조명·스페큘러·그림자·톤 변화가
+   하나도 없다. 픽셀 단위로 완전히 같은 색이라 움직여도 일렁이거나 돌아 보일 수가 없다. */
+const FLOOR_COLOR = 0x0b0c0f;          // 균일한 다크 차콜(거의 검정)
 
-/* 철망 케이지 텍스처 (투명 배경 + 대각 격자) */
+/* 철망 케이지 텍스처 (투명 배경 + 대각 격자)
+   🕵️ 2026-11-29 진단: 화면을 하얗게 덮던 "선풍기 날"의 정체가 바로 이 철망이었다.
+   흰 선 + 금속 반사 재질이라 가까이서 보면 격자가 거대한 흰 판처럼 타 버렸고, 걸을 때마다
+   그 흰 판이 화면을 쓸고 지나갔다. 이제는 어두운 회색 선으로 그린다. */
 function cageTexture() {
   const S = 128;
   const c = makeCanvas(S, S);
   const g = c.getContext('2d');
   g.clearRect(0, 0, S, S);
-  g.strokeStyle = 'rgba(198,208,220,0.95)';
-  g.lineWidth = 2.2;
+  g.strokeStyle = 'rgba(120,130,145,0.55)';
+  g.lineWidth = 1.4;
   for (let i = -S; i < S * 2; i += 16) {
     g.beginPath(); g.moveTo(i, 0); g.lineTo(i + S, S); g.stroke();
     g.beginPath(); g.moveTo(i, S); g.lineTo(i + S, 0); g.stroke();
@@ -108,45 +57,41 @@ export function buildOctagon(scene) {
   group.position.y = MAT_TOP - TOP;               // 로컬 TOP = 월드 MAT_TOP
 
   /* ---------------------------------------------------------- 매트·플랫폼
-     🧽 매트는 완전 무광 — 반사광(반짝임)을 남기지 않는다 (2026-11-28 제보:
-     "바닥이 너무 반짝거려"). roughness 1.0 · metalness 0 · envMapIntensity 0.04 로
-     하늘·조명 반사를 거의 없애고, 색은 알베도만으로 낸다. */
-  const matTex = keep(matTexture());
-  matTex.anisotropy = 8;                        // 🌀 비스듬히 본 바닥의 띠(모아레) 억제
-  const matMat = keep(new THREE.MeshStandardMaterial({
-    map: matTex, roughness: 0.99, metalness: 0.0,
-    color: 0xcfd6e2, envMapIntensity: 0.04, emissive: 0x06080b
-  }));
+     🖤 무늬 없는 단색 바닥 — MeshBasicMaterial(조명 계산 없음) + map 없음 + receiveShadow false.
+     조명을 아예 안 받으므로 태양·횃불·그림자 카메라가 어떻게 움직여도 매트 색은 픽셀 하나
+     바뀌지 않는다. (2026-11-29 "바닥 선풍기" 최종 처방: 무늬·텍스처·조명·그림자 전부 제거) */
+  const matMat = keep(new THREE.MeshBasicMaterial({ color: FLOOR_COLOR }));
   const mat = new THREE.Mesh(keep(new THREE.CylinderGeometry(R_VERT, R_VERT, TOP, 8)), matMat);
   mat.name = 'octagonMat';
   mat.position.y = TOP / 2;
-  /* 🌀 2026-11-29 실기기 제보 "움직일 때마다 바닥이 선풍기처럼 돈다" — 옥타곤 매트는
-     거대하고 평평해서 그림자 맵이 스스로를 덮는 acne 가 통째로 깔렸고, 그림자 카메라
-     밖 영역과의 부채꼴 경계가 플레이어를 따라 움직이며 '선풍기 날'처럼 보였다.
-     매트는 동적 그림자를 받지 않고, 대신 유닛마다 발밑 접지 그림자(fx 접지 그림자)를 쓴다. */
   mat.receiveShadow = false;
+  mat.castShadow = false;
   group.add(mat);
 
-  /* 받침 — 매트 윗면 아래로 지형 바닥까지 (들쭉날쭉한 지형에 매트가 떠 보이지 않게) */
+  /* 받침 — 매트 윗면 아래로 지형 바닥까지 (들쭉날쭉한 지형에 매트가 떠 보이지 않게)
+     역시 조명을 안 받는 단색 재질 — 옆면에서 반사광이 일렁이지 않는다. */
   const baseH = Math.max(0.34, (MAT_TOP - MAT_BOTTOM) + 0.02);
   const base = new THREE.Mesh(
     keep(new THREE.CylinderGeometry(R_VERT + 0.16, R_VERT + 0.34, baseH, 8)),
-    keep(new THREE.MeshStandardMaterial({ color: 0x0f1216, roughness: 0.98, metalness: 0.0, envMapIntensity: 0.05 }))
+    keep(new THREE.MeshBasicMaterial({ color: 0x07080a }))
   );
   base.name = 'octagonBase';
   base.position.y = TOP - baseH / 2;
   base.receiveShadow = false;
+  base.castShadow = false;
   group.add(base);
 
   /* ------------------------------------------------------- 기둥 + 케이지 */
-  const postMat = keep(new THREE.MeshStandardMaterial({ color: 0x6d7480, metalness: 0.7, roughness: 0.52, envMapIntensity: 0.5 }));
+  /* 기둥·레일은 금속 반사를 줄인다 — 해를 등지면 하얗게 타 버려 바닥으로 번졌다 */
+  const postMat = keep(new THREE.MeshStandardMaterial({ color: 0x4b525c, metalness: 0.35, roughness: 0.68, envMapIntensity: 0.25 }));
   const redMat = keep(new THREE.MeshStandardMaterial({ color: 0xa8283a, roughness: 0.72, metalness: 0.05, envMapIntensity: 0.22 }));
   const blueMat = keep(new THREE.MeshStandardMaterial({ color: 0x2c4f9e, roughness: 0.72, metalness: 0.05, envMapIntensity: 0.22 }));
   const goldMat = keep(new THREE.MeshStandardMaterial({ color: 0xb9882f, roughness: 0.62, metalness: 0.25, envMapIntensity: 0.35 }));
-  const railMat = keep(new THREE.MeshStandardMaterial({ color: 0x555c66, metalness: 0.75, roughness: 0.48, envMapIntensity: 0.55 }));
-  const cageMat = keep(new THREE.MeshStandardMaterial({
-    map: keep(cageTexture()), transparent: true, opacity: 0.62, side: THREE.DoubleSide,
-    metalness: 0.35, roughness: 0.62, depthWrite: false, color: 0xdfe7f2, envMapIntensity: 0.3
+  const railMat = keep(new THREE.MeshStandardMaterial({ color: 0x3d434b, metalness: 0.4, roughness: 0.62, envMapIntensity: 0.3 }));
+  /* 철망은 조명을 아예 받지 않는 어두운 재질 — 어떤 각도에서도 흰 판이 되지 않는다 */
+  const cageMat = keep(new THREE.MeshBasicMaterial({
+    map: keep(cageTexture()), transparent: true, opacity: 0.5, side: THREE.DoubleSide,
+    depthWrite: false, color: 0x3a424c
   }));
   const lampMat = keep(new THREE.MeshBasicMaterial({ color: 0xfff3d4 }));
 
@@ -202,17 +147,8 @@ export function buildOctagon(scene) {
     m.receiveShadow = false;
   }
 
-  /* 매트 둘레의 은은한 금빛 테두리 (8각) — 깜박이는 발광은 뺐다 (바닥 반짝임 제보) */
-  const edge = new THREE.Mesh(
-    keep(new THREE.RingGeometry(R_VERT * 0.90, R_VERT * 0.935, 8, 1)),
-    keep(new THREE.MeshBasicMaterial({ color: 0xd8b677, transparent: true, opacity: 0.16, side: THREE.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
-  );
-  edge.name = 'octagonEdge';
-  edge.rotation.x = -Math.PI / 2;
-  edge.rotation.z = Math.PI / 8;
-  edge.position.y = TOP + 0.012;
-  group.add(edge);
+  /* 🖤 매트 위 바닥 장식(금빛 테두리 링)은 없앴다 — 비스듬히 보면 얇은 선이 걸을 때
+     깜빡이며 바닥이 도는 것처럼 보이는 원인이었다. 링 경계는 케이지·패드가 알려 준다. */
 
   scene.add(group);
 
@@ -221,10 +157,14 @@ export function buildOctagon(scene) {
     info: () => ({
       meshes: group.children.length, apothem: OCTAGON.apothem, fence: OCTAGON.fence, top: TOP,
       matTop: +MAT_TOP.toFixed(3), matBottom: +MAT_BOTTOM.toFixed(3),
-      /* 🧽 바닥 재질 (검증·디버그) — 무광인지 한눈에 */
+      /* 🖤 바닥 재질 (검증·디버그) — 무늬·조명·그림자가 없는 단색인지 한눈에 */
       floor: {
-        mat: { roughness: matMat.roughness, metalness: matMat.metalness, env: matMat.envMapIntensity },
-        base: { roughness: base.material.roughness, metalness: base.material.metalness, env: base.material.envMapIntensity }
+        mat: {
+          type: matMat.type, map: !!matMat.map, color: '#' + matMat.color.getHexString(),
+          receive: mat.receiveShadow, cast: mat.castShadow, lit: !!(matMat.isMeshBasicMaterial === true ? false : true)
+        },
+        base: { type: base.material.type, map: !!base.material.map, color: '#' + base.material.color.getHexString(), receive: base.receiveShadow },
+        edge: !!(group.getObjectByName('octagonEdge'))
       }
     }),
     update: (dt, t) => { /* 깜박임 없음 — 반짝이는 바닥 지적(2026-11-28)으로 정적 유지 */ },

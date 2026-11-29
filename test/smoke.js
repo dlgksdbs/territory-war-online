@@ -482,7 +482,7 @@ function httpGet(port, path) {
     http.get({ host: '127.0.0.1', port, path }, (res) => {
       let body = '';
       res.on('data', (d) => { body += d; });
-      res.on('end', () => resolve({ status: res.statusCode, body }));
+      res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers }));
     }).on('error', reject);
   });
 }
@@ -497,6 +497,32 @@ async function networkTests() {
   ok('GET /healthz 200', health.status === 200 && JSON.parse(health.body).ok === true, health.body);
   const home = await httpGet(port, '/');
   ok('GET / 200 · 배틀 아레나', home.status === 200 && home.body.indexOf('BATTLE ARENA') >= 0);
+
+  /* =========================================================================
+     🧊 캐시 무효화 — "배포했는데 폰에서는 똑같아" (2026-11-29)
+     ========================================================================= */
+  console.log('캐시 무효화 · 배포 버전');
+  const cc = String(home.headers['cache-control'] || '');
+  ok('HTML 은 no-store 로 내려온다 (폰 브라우저가 옛 화면을 재사용하지 않는다)',
+    /no-store/.test(cc) && /no-cache/.test(cc) && /must-revalidate/.test(cc), cc);
+  ok('HTML 이 옛 버전을 붙들지 않게 Pragma/Expires 도 같이 온다',
+    /no-cache/.test(String(home.headers.pragma || '')) && String(home.headers.expires || '') === '0',
+    { pragma: home.headers.pragma, expires: home.headers.expires });
+  const buildTag = (home.body.match(/meta name="build" content="([^"]+)"/) || [])[1];
+  ok('배포 버전 토큰이 실제 값으로 채워진다 (__BUILD__ 가 남지 않는다)',
+    !!buildTag && home.body.indexOf('__BUILD__') < 0, buildTag);
+  ok('main.js·style.css·three 가 모두 ?v=배포버전 으로 요청된다',
+    home.body.indexOf('/src/main.js?v=' + buildTag) >= 0 &&
+    home.body.indexOf('/src/style.css?v=' + buildTag) >= 0 &&
+    home.body.indexOf('/vendor/three.module.min.js?v=' + buildTag) >= 0, buildTag);
+  const mainJs = await httpGet(port, '/src/main.js?v=' + buildTag);
+  ok('JS 도 no-store 로 내려온다', /no-store/.test(String(mainJs.headers['cache-control'] || '')),
+    mainJs.headers['cache-control']);
+  ok('모듈 안의 상대 import 도 배포 버전이 붙는다 (옛 모듈이 섞여 돌 수 없다)',
+    mainJs.body.indexOf("from './battle.js?v=" + buildTag) >= 0 &&
+    mainJs.body.indexOf("from './config.js?v=" + buildTag) >= 0, buildTag);
+  const css = await httpGet(port, '/src/style.css?v=' + buildTag);
+  ok('CSS 도 no-store 로 내려온다', /no-store/.test(String(css.headers['cache-control'] || '')));
 
   const a = await connect(port);
   const b = await connect(port);
@@ -626,7 +652,7 @@ async function networkTests() {
     home.body.indexOf('/vendor/three.module.min.js') >= 0);
   const baMain = await httpGet(port, '/src/main.js');
   ok('GET /src/main.js 200 · 배틀 아레나 엔트리 모듈', baMain.status === 200 &&
-    baMain.body.indexOf("'./battle.js'") >= 0 && baMain.body.indexOf('buildWorld') >= 0);
+    baMain.body.indexOf('./battle.js') >= 0 && baMain.body.indexOf('buildWorld') >= 0);
   const baBattle = await httpGet(port, '/src/battle.js');
   ok('GET /src/battle.js 200 · 전투 엔진 모듈', baBattle.status === 200 && baBattle.body.indexOf('CLASSES') >= 0);
   const baCss = await httpGet(port, '/src/style.css');

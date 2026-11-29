@@ -1757,6 +1757,8 @@ export class FX {
   updateUnitTrails(battle, camera) {
     if (!battle) return;
     const cam = camera.position;
+    /* ⚔️ 검기 색도 내 기준 진영 — 적군(레드)으로 참가해도 상대 검기는 빨강, 우리 편은 파랑 */
+    const myTeam = battle.player ? battle.player.team : 'ally';
     let poolI = 0;
     for (const u of battle.units) {
       if (u.dead || u.isPlayer || u.attackT < 0) continue;
@@ -1768,7 +1770,7 @@ export class FX {
       if (poolI >= this.trailPool.length) break;
       const tr = this.trailPool[poolI++];
       if (!tr.active && tr.samples.length === 0) {
-        tr.mat.uniforms.uColor.value.setHex(u.team === 'enemy' ? 0xff7a6a : 0x8fd8ff);
+        tr.mat.uniforms.uColor.value.setHex(u.team !== myTeam ? 0xff7a6a : 0x8fd8ff);
       }
       this.unitPoint(u, 'handR', 0, 0, 0.15, _v1);
       this.unitPoint(u, 'handR', 0, 0, u.cls === 'knight' ? 1.55 : 1.0, _v2);

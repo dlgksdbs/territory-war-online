@@ -530,6 +530,14 @@ export class PvpClient {
     return this.units.get(id) || null;
   }
 
+  /* ⚔️ 내 기준 진영 — 서버 진영(ally/enemy)은 고정이지만, 화면에 보이는 '적/아군'은
+     항상 내 팀 기준이다. 적군(레드)으로 참가해도 상대가 빨간 적으로 보인다. */
+  relTeam(team) {
+    const t = team === 'enemy' ? 'enemy' : 'ally';
+    if (!this.myTeam) return t;              // 내 진영을 모를 때는 서버 진영 그대로
+    return t === this.myTeam ? 'ally' : 'enemy';
+  }
+
   /* 이름표 DOM */
   buildPlates() {
     let host = $('#pvpNames');
@@ -544,7 +552,8 @@ export class PvpClient {
       if (this.plates.has(r.s)) continue;
       if (this.plates.size >= MAX_PLATES) break;
       const el = document.createElement('div');
-      el.className = 'pn-plate ' + (r.team === 'ally' ? 'ally' : 'enemy');
+      el.className = 'pn-plate ' + this.relTeam(r.team);
+      el.dataset.team = r.team || '';
       el.innerHTML = '<span class="pn-name"><i>' + clsIcon(r.cls) + '</i>' + escapeHtml(r.name) + '</span>' +
         '<span class="pn-hp"><i></i></span>';
       host.appendChild(el);
@@ -1107,9 +1116,14 @@ export class PvpClient {
     let ally = 0, enemy = 0;
     for (const e of merged) if (!e.d) { if (e.tm === 'ally') ally += 1; else enemy += 1; }
     const setTxt = (sel, v) => { const el = $(sel); if (el && el.textContent !== v) el.textContent = v; };
-    setTxt('#ptAlly', '아군 ' + ally);
-    setTxt('#ptEnemy', '적군 ' + enemy);
-    setTxt('#ptScore', (this.score.ally || 0) + ' : ' + (this.score.enemy || 0));
+    /* ⚔️ 점수판도 내 기준 — 왼쪽이 내 팀, 오른쪽이 상대 팀. 적군(레드)으로 들어가도
+       내 점수가 왼쪽에 온다 (예전엔 항상 ally=왼쪽이라 내 점수가 상대 칸에 찍혔다). */
+    const mine = this.myTeam === 'enemy' ? 'enemy' : 'ally';
+    const other = mine === 'enemy' ? 'ally' : 'enemy';
+    const cnt = { ally, enemy };
+    setTxt('#ptAlly', '아군 ' + cnt[mine]);
+    setTxt('#ptEnemy', '적군 ' + cnt[other]);
+    setTxt('#ptScore', (this.score[mine] || 0) + ' : ' + (this.score[other] || 0));
     setTxt('#ptGoal', this.mode === 'elim' ? '전멸전' : '목표 ' + this.killTarget + '킬');
     const t = Math.max(0, this.left | 0);
     const mm = Math.floor(t / 60), ss = t % 60;
@@ -1151,6 +1165,13 @@ export class PvpClient {
       el.style.transform = 'translate(' + sx.toFixed(1) + 'px,' + sy.toFixed(1) + 'px) translate(-50%,-100%)';
       el.style.opacity = String(fade);
       el.classList.add('is-on');
+      /* 🎨 진영 색은 매 프레임 '내 팀 기준'으로 맞춘다 (팀 변경·재대결에도 어긋나지 않게) */
+      const rel = this.relTeam(u.team);
+      if (el.dataset.rel !== rel) {
+        el.dataset.rel = rel;
+        el.classList.toggle('enemy', rel === 'enemy');
+        el.classList.toggle('ally', rel !== 'enemy');
+      }
       const hp = el.querySelector('.pn-hp i');
       if (hp) {
         const pct = clamp((u.hp / Math.max(1, u.maxHp)) * 100, 0, 100);
@@ -1182,7 +1203,7 @@ export class PvpClient {
       plates: this.plates.size,
       platesOn: Array.from(this.plates.values()).filter((e) => e.classList.contains('is-on')).length,
       others: Array.from(this.units.entries()).map(([id, u]) => ({
-        id, cls: u.cls, team: u.team, name: u.pname, x: +u.x.toFixed(2), z: +u.z.toFixed(2),
+        id, cls: u.cls, team: u.team, rel: this.relTeam(u.team), name: u.pname, x: +u.x.toFixed(2), z: +u.z.toFixed(2),
         hp: +u.hp.toFixed(0), maxHp: u.maxHp, dead: !!u.dead,
         drawn: u.dslot >= 0, attackT: +u.attackT.toFixed(2), guard: !!u.guard,
         /* 🚶 걷기 모션 검증용 — 실제 다리 각도(라디안)와 걷기 블렌드 */
@@ -1192,7 +1213,7 @@ export class PvpClient {
       })),
       me: p ? {
         x: +p.x.toFixed(2), z: +p.z.toFixed(2), yaw: +p.yaw.toFixed(2), hp: +p.hp.toFixed(0),
-        maxHp: p.maxHp, dead: !!p.dead, guard: !!p.guard, cls: p.cls,
+        maxHp: p.maxHp, dead: !!p.dead, guard: !!p.guard, cls: p.cls, team: p.team,
         respawn: this.me ? this.me.r : 0
       } : null,
       server: this.lastState ? { t: this.lastState.t, phase: this.lastState.phase, score: this.lastState.score } : null

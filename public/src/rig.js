@@ -1465,6 +1465,9 @@ export class UnitRenderer {
     this.buckets = { soldier: [], elite: [], knight: [], wizard: [], blademaster: [], berserker: [] };
     this.detailCap = this.opts.detailCap || 170;
     this.detailSet = null;
+    /* 🎨 화면 주인의 진영 — 설정되면 색을 '내 기준'으로 칠한다.
+       (같은 팀 = 파랑, 상대 팀 = 빨강. null 이면 예전처럼 절대 진영색) */
+    this.myTeam = null;
   }
 
   build(buckets, caps) {
@@ -1554,14 +1557,21 @@ export class UnitRenderer {
     return true;
   }
 
+  /* 내 기준 진영 — 적군(레드)으로 참가해도 눈앞의 상대는 항상 'enemy'(빨강) 팔레트 */
+  viewTeamOf(u) {
+    if (!this.myTeam) return u.team || 'ally';
+    return u.team === this.myTeam ? 'ally' : 'enemy';
+  }
+
   teamColorFor(u, cls, kind) {
-    const team = TEAM[u.team] || TEAM.ally;
+    const key = this.viewTeamOf(u);
+    const team = TEAM[key] || TEAM.ally;
     const rng = mulberry32((u.mirror || u.id || 1) * 977 + 13);
     const vary = 0.9 + rng() * 0.18;
     if (kind === 'cloth') return new THREE.Color(team.cloth).multiplyScalar(1.0 * vary);
-    if (kind === 'robe') return new THREE.Color(u.team === 'enemy' ? 0x5a2440 : 0x2c4266).multiplyScalar(vary);
-    if (kind === 'plume') return new THREE.Color(u.team === 'enemy' ? 0x7d1a1a : 0x35608a).multiplyScalar(vary);
-    if (kind === 'trim') return new THREE.Color(u.team === 'enemy' ? 0xd8a24a : 0xcbbc93).multiplyScalar(vary);
+    if (kind === 'robe') return new THREE.Color(key === 'enemy' ? 0x5a2440 : 0x2c4266).multiplyScalar(vary);
+    if (kind === 'plume') return new THREE.Color(key === 'enemy' ? 0x7d1a1a : 0x35608a).multiplyScalar(vary);
+    if (kind === 'trim') return new THREE.Color(key === 'enemy' ? 0xd8a24a : 0xcbbc93).multiplyScalar(vary);
     if (kind === 'steel') return new THREE.Color(0.9 + rng() * 0.18, 0.9 + rng() * 0.18, 0.94 + rng() * 0.14);
     return new THREE.Color(1, 1, 1);
   }

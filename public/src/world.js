@@ -54,6 +54,24 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }`;
 
+/* ---------------------------------------------------------------------------
+   🧽 평평한 바닥 장식(원판·링·마법진)을 '지면 높이'에 붙인다.
+   Circle/Ring/Plane 지오메트리는 XY 평면 위에 만들어지고, rotation.x = -π/2 로 눕히면
+   로컬 (x, y, z) 가 월드 (x, z, -y) 로 간다. 즉 로컬 z 가 월드 높이다.
+   → 정점 높이를 지형에 맞춰 넣으면 원판이 공중에 뜰거나 땅에 반쯤 물히지 않는다.
+   (2026-11-29: 지형이 -0.5m 패인 아레나 중앙에서 원판들이 30~50cm 떠 있었음) */
+export function conformToTerrain(geo, lift) {
+  const pos = geo.attributes.position;
+  const up = lift === undefined ? 0.02 : lift;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i);
+    pos.setZ(i, terrainHeight(x, -y) + up);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export function buildWorld(scene, renderer) {
   const rng = mulberry32(2024);
   const out = { sun: null, key: null, torches: [], banners: [], flames: [], update: null, terrain: null };
@@ -511,27 +529,30 @@ void main(){
   scene.add(terrain);
   out.terrain = terrain;
 
-  /* 아레나 바닥 원형 석판 테두리 (발디딤) — 매트처럼 무광 */
+  /* 아레나 바닥 원형 석판 테두리 (발디딤) — 매트처럼 무광
+     🧽 지형 기복에 맞춰 정점을 붙인다 — 예전엔 평평한 링이 지면 위/아래를 드나들며
+     걸을 때마다 띠가 지면을 가르고 지나갔다 (2026-11-29) */
   const stone = stoneMaps(512);
   const ringMat = new THREE.MeshStandardMaterial({
     map: stone.albedo, normalMap: stone.normal, roughness: 0.97, metalness: 0.0,
     color: 0x8b877e, envMapIntensity: 0.08
   });
-  const dais = new THREE.Mesh(new THREE.RingGeometry(11.4, 12.6, 96, 2), ringMat);
-  dais.rotation.x = -Math.PI / 2; dais.position.y = 0.03;
+  const dais = new THREE.Mesh(conformToTerrain(new THREE.RingGeometry(11.4, 12.6, 96, 6), 0.02), ringMat);
+  dais.rotation.x = -Math.PI / 2; dais.position.y = 0;
   dais.receiveShadow = true;
   scene.add(dais);
 
   /* 젖은 흙 자국 — 🧽 반사(clearcoat·환경광)를 모두 빼고색만 살짝 더 어둡게 깔아
-     "젖은 바닥" 이 조명을 받아 하얗게 번쩍이지 않게 한다 (2026-11-28 바닥 반짝임 제보) */
+     "젖은 바닥" 이 조명을 받아 하얗게 번쩍이지 않게 한다 (2026-11-28 바닥 반짝임 제보)
+     🧽 원판도 지면에 밀착 — 공중에 뜬 반투명 원판이 지면을 스치던 문제 수정 */
   const wetMat = new THREE.MeshLambertMaterial({
     color: 0x3d3020, transparent: true, opacity: 0.16,
     depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1
   });
-  const wet = new THREE.Mesh(new THREE.CircleGeometry(17.5, 64), wetMat);
+  const wet = new THREE.Mesh(conformToTerrain(new THREE.RingGeometry(0.05, 17.5, 96, 14), 0.015), wetMat);
   wet.name = 'floorDamp';
   wet.rotation.x = -Math.PI / 2;
-  wet.position.y = 0.042;
+  wet.position.y = 0;
   wet.renderOrder = 1;
   scene.add(wet);
 
@@ -923,14 +944,16 @@ void main() {
     groundMist.push({ s: sm, ph: rng() * TAU, x: sm.position.x, z: sm.position.z, sc });
   }
 
-  /* 룬 제단 (가운데) — 마법사 스폰 지점 장식 */
+  /* 룬 제단 (가운데) — 마법사 스폰 지점 장식
+     🌀 2026-11-29 "바닥이 계속 선풍기처럼 돌아" 제보:
+     예전엔 이 8갈래 방사형 마법진이 초당 0.06rad 으로 계속 돌고, 지면보다 0.5m 떠 있었다. */
   const runeMat = new THREE.MeshBasicMaterial({
     map: runeTexture(), transparent: true, blending: THREE.AdditiveBlending,
     depthWrite: false, opacity: 0.5, color: 0x9fdcff
   });
-  const rune = new THREE.Mesh(new THREE.PlaneGeometry(9, 9), runeMat);
+  const rune = new THREE.Mesh(conformToTerrain(new THREE.PlaneGeometry(9, 9, 8, 8), 0.03), runeMat);
   rune.rotation.x = -Math.PI / 2;
-  rune.position.y = 0.055;
+  rune.position.y = 0;
   scene.add(rune);
   out.rune = rune;
 
@@ -1021,7 +1044,8 @@ void main() {
       if (out.castleWindows) out.castleWindows.material.color.setHSL(0.075, 0.85, 0.52 + Math.sin(t * 0.9) * 0.05);
     }
     runeMat.opacity = 0.14 + Math.sin(t * 1.6) * 0.045;
-    rune.rotation.z = t * 0.06;
+    /* 🌀 마법진은 제자리에 고정 — 돌리지 않는다 (선풍기처럼 돈다는 제보, 2026-11-29) */
+    rune.rotation.z = 0;
     // 공기 중 먼지 · 불티 · 바닥 안개
     updateMotes(embers, dt, t, camPos, 0.55);
     updateMotes(motes, dt, t, camPos, 0.05);

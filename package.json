@@ -18,6 +18,8 @@
     "test:redeem": "node test/redeem.js",
     "test:motion": "node test/motion.js",
     "test:fullscreen": "node test/mobile-fullscreen.js",
+    "test:look": "node test/mobile-look-lock.js",
+    "test:pvp-look": "node test/mobile-pvp-look.js",
     "test:live-fs": "node test/live-iphone-fullscreen.js"
   },
   "engines": {

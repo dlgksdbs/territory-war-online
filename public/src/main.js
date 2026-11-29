@@ -33,6 +33,17 @@ const SPEC_SENS = 0.0079;        // 관전 카메라 좌우
 const SPEC_PITCH_SENS = 0.0062;  // 관전 카메라 상하
 const FS_SENS_BOOST = 1.27;      // 전체화면 보정 배율
 const lookSens = (base) => base * (isFullscreen() ? FS_SENS_BOOST : 1);
+
+/* 각도를 -π..π 로 접는다.
+   🌀 시야(p.yaw ↔ camYaw)는 매 프레임 서로에게 +π 를 더하며 값을 주고받는다.
+   접지 않으면 프레임마다 정확히 2π 씩 값이 불어나(1분에 수만 라디안) 오래 플레이할수록
+   부동소수점 정밀도가 무너져 시점이 흔들리거나 엉뚱하게 튈 수 있다. */
+const normAngle = (a) => {
+  a = a % TAU;
+  if (a > Math.PI) a -= TAU;
+  if (a < -Math.PI) a += TAU;
+  return a;
+};
 /* 🎬 관전 자유 비행 범위 — 땅 아래만 막고 하늘(120m)·성채 뒷편까지 어디든 */
 const SPECTATE_MIN_Y = 1.2;
 const SPECTATE_MAX_Y = 120;
@@ -611,33 +622,88 @@ class App {
     window.addEventListener('pointercancel', (e) => { if (id !== null && e.pointerId === id) end(e); }, true);
   }
 
+  /* 🌀 시점 드래그 — "화면이 선풍기처럼 계속 돈다"(2026-11-29) 제보로 손질한 부분.
+     · 터치가 풀리지 않아 시점이 계속 돌아가는 일이 없도록, 놓친 pointerup / pointercancel /
+       lostpointercapture / 창 blur / 화면 전환(resize·orientation·전체화면) 까지 전부 놓아준다.
+     · 두번째 손가락이 시점 드래그를 가로채지 않는다 (이미 드래그 중이면 무시).
+     · 조이스틱(둘레 44px)·공격/막기 버튼(둘레 20px) 근처를 살짝 빗나간 터치로는 시점이 돌지 않는다.
+     · 손 떨림·탭으로 시점이 튀지 않게 6px 데드존을 둔다 (그만큼 움직여야 회전이 시작된다). */
   _bindLook() {
     const canvas = $('#gl');
-    let id = null, lx = 0, ly = 0;
+    if (!canvas) return;
+    let id = null, lx = 0, ly = 0, downX = 0, downY = 0, engaged = false;
+    const DEAD = 6;
+    /* 이 영역에서 시작한 터치는 '시점 돌리기'가 아니다 — 조작 버튼과 그 둘레
+       (조이스틱은 엄지가 살짝 벗어나도 잡히도록 여유를 더 크게 둔다) */
+    const controlBlocks = () => {
+      const out = [];
+      const ids = [['joy', 44], ['actions', 20], ['attackBtn', 20], ['guardBtn', 20], ['skillBtn', 20], ['camBtn', 18], ['fsBtn', 18], ['menuBtn', 18]];
+      for (const [k, pad] of ids) {
+        const el = document.getElementById(k);
+        if (!el) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        out.push({ l: r.left - pad, t: r.top - pad, r: r.right + pad, b: r.bottom + pad });
+      }
+      return out;
+    };
+    const overControl = (x, y, boxes) => {
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        if (x >= b.l && x <= b.r && y >= b.t && y <= b.b) return true;
+      }
+      return false;
+    };
+    const clear = () => { id = null; engaged = false; };
     canvas.addEventListener('pointerdown', (e) => {
-      id = e.pointerId; lx = e.clientX; ly = e.clientY;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (id !== null) return;                     // 이미 시점 드래그 중 — 다른 손가락 무시
+      if (e.target !== canvas) return;             // HUD 요소 위에서 시작했으면 시점 아님
+      if (overControl(e.clientX, e.clientY, controlBlocks())) return;
+      id = e.pointerId;
+      lx = downX = e.clientX; ly = downY = e.clientY;
+      engaged = false;
       try { canvas.setPointerCapture(id); } catch (err) { /* noop */ }
     });
     canvas.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== id) return;
+      if (id === null || e.pointerId !== id) return;
       const dx = e.clientX - lx, dy = e.clientY - ly;
       lx = e.clientX; ly = e.clientY;
+      if (!engaged) {
+        /* 데드존 — 손 떨림·짧은 탭으로 시점이 튀지 않게 */
+        if (Math.hypot(e.clientX - downX, e.clientY - downY) < DEAD) return;
+        engaged = true;
+      }
       if (this.camMode === 'spectate') {
         if (!this.spectate) this._enterSpectate();
         const s = this.spectate;
         s.yaw -= dx * lookSens(SPEC_SENS);        // 1인칭과 같은 방향 (예전엔 부호가 반대라 화면이 거꾸로 돌았다)
         s.pitch = clamp(s.pitch - dy * lookSens(SPEC_PITCH_SENS), -1.50, 0.92);
         this._spectateIdle = 0;
-        this.autoSpectate = false;      // 손으로 돌리면 자동 회전은 멈춘다
       } else {
         // 1인칭 — 화면을 민 방향으로 고개가 돈다
-        this.camYaw -= dx * lookSens(LOOK_SENS);
+        this.camYaw = normAngle(this.camYaw - dx * lookSens(LOOK_SENS));
         this.camPitch = clamp(this.camPitch - dy * lookSens(LOOK_PITCH_SENS), -1.15, 0.9);
       }
     });
-    const end = (e) => { if (e.pointerId === id) id = null; };
+    const end = (e) => {
+      if (id === null) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== id) return;
+      clear();
+    };
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener('lostpointercapture', end);
+    window.addEventListener('pointerup', end, true);
+    window.addEventListener('pointercancel', end, true);
+    window.addEventListener('blur', clear);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
+    /* 화면 크기·회전·전체화면 전환으로 좌표계가 바뀌면 진행 중인 드래그를 놓는다 (튀는 회전 방지) */
+    window.addEventListener('resize', clear);
+    window.addEventListener('orientationchange', clear);
+    this._lookClear = clear;
   }
 
   _beep() {
@@ -919,7 +985,7 @@ class App {
     // 관전으로 넘어갈 때 눌려 있던 이동·공격 입력을 모두 놓는다 (몸은 그 자리에 세워 둔다)
     this.input.mx = 0; this.input.mz = 0;
     this.input.attack = false; this.attackHeld = false; this.input.guard = false;
-    this.autoSpectate = true;          // 입력이 없을 때만 천천히 전장을 훑는다
+    this.autoSpectate = false;         // 🌀 자동 회전 없음 — 시야는 드래그로만 돈다 (2026-11-29 제보)
     if (this.battle) {
       this.battle.playerSafe = true;
       this.battle.playerInvuln = 0;
@@ -946,7 +1012,7 @@ class App {
       p.yaw = s.yaw;
       p.moveAmt = 0;
       p.pitch = clamp(s.pitch + (s.pitch < 0 ? 0.28 : 0), -1.15, 0.9);
-      this.camYaw = p.yaw + Math.PI;
+      this.camYaw = normAngle(p.yaw + Math.PI);
       this.camPitch = p.pitch;
       this._prevYaw = this.camYaw;
       // 내려온 자리 주변의 적과 붙어 있어도 바로 죽지 않게 짧은 무적
@@ -1195,7 +1261,7 @@ class App {
       // 화면 흔들림 없음 — 걸음 헤드밥·호흡·공격/피격 반동·시선 롤을 모두 제거했다.
       // 카메라는 눈높이에 정확히 고정되고, 시점만 드래그한 그대로 유지된다.
       this.cam.position.set(p.x, (p.y || 0) + (p.dead ? 0.92 : eye), p.z);
-      this.camYaw = p.yaw + Math.PI;
+      this.camYaw = normAngle(p.yaw + Math.PI);
       this.cam.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
       this.cam.fov = 62;
       this.cam.updateProjectionMatrix();
@@ -1279,6 +1345,9 @@ class App {
     // 입력 → 전투 (프레임이 길어지면 잘게 나눠 시뮬레이션한다 — 접촉 프레임을 놓치지 않게)
     if (!this.paused && !this.debugLock) {
       this.input.mx = this.input.mx || 0;
+      /* 🌀 이동 방향은 항상 '지금 보고 있는 쪽' — 아래 _aimAssist 가 쓰는 조준 보정 yaw 가
+         이동 방향까지 흔들어 걷는 길이 휘지 않도록 따로 잡아 둔다. */
+      const moveYaw = p.yaw;
       if (this.attackHeld && p.cooldown <= 0 && p.attackT < 0) {
         if (!spectating) this._aimAssist();
       }
@@ -1286,6 +1355,7 @@ class App {
         mx: spectating ? 0 : this.input.mx,
         mz: spectating ? 0 : this.input.mz,
         yaw: p.yaw,
+        moveYaw: spectating ? p.yaw : moveYaw,
         guard: spectating ? false : (!!this.input.guard || (this.guardMinT || 0) > 0),
         attack: spectating ? false : !!this.input.attack,
         hold: spectating ? false : !!this.attackHeld,
@@ -1307,9 +1377,9 @@ class App {
         p.moveAmt = Math.min(1, Math.hypot(kx, kz));
         p.walkPhase += dt * 6.4;
       }
-      // 카메라 시점 → 플레이어 방향 (1인칭)
+      // 카메라 시점 → 플레이어 방향 (1인칭) — 항상 -π..π 로 접어 둔다
       if (!spectating) {
-        p.yaw = this.camYaw + Math.PI;
+        p.yaw = normAngle(this.camYaw + Math.PI);
         p.pitch = this.camPitch;
       }
     }
@@ -1802,6 +1872,21 @@ window.BA = {
     fsBoost: FS_SENS_BOOST, fullscreen: isFullscreen(),
     now: { sens: lookSens(LOOK_SENS), spec: lookSens(SPEC_SENS) }
   }),
+  /* 🌀 시야 상태 (검증·디버그) — 드래그 없이 yaw 가 변하는지 테스트가 직접 본다 */
+  view: () => {
+    const b = app.battle;
+    const p = b && b.player;
+    const n = (a) => +normAngle(a || 0).toFixed(6);
+    return {
+      mode: app.camMode,
+      camYaw: n(app.camYaw),
+      camRotY: n(app.cam.rotation.y),
+      pitch: +((app.camPitch || 0)).toFixed(6),
+      playerYaw: n(p ? p.yaw : 0),
+      spectate: app.spectate ? { yaw: n(app.spectate.yaw), pitch: +(app.spectate.pitch || 0).toFixed(6) } : null,
+      autoSpectate: !!app.autoSpectate
+    };
+  },
   setConfig(cfg) {
     Object.assign(app.cfg, cfg || {});
     app._syncHome();

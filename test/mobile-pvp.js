@@ -188,12 +188,15 @@ function ok(name, cond, extra) {
     ok('🔄 새로고침(재접속) 후에도 솔로 전장은 계속 열려 있다',
       afterReload.unlocked === true && afterReload.stored === '1' && !/is-locked/.test(afterReload.btn), afterReload);
 
-    /* 홈에 캐릭터(병종) 선택 UI 가 없다 */
-    const noClass = await A.evaluate(() => ({
+    /* 🔑 해금 후 홈 = 참전 로비 (2026-11-28 개편: 병종 선택 6칸이 다시 보인다) */
+    const homeUi = await A.evaluate(() => ({
       cards: document.querySelectorAll('.class-card').length,
-      panel: !!document.querySelector('.class-panel')
+      panel: !!document.querySelector('.class-panel'),
+      panelShown: (() => { const p = document.querySelector('.class-panel'); return !!p && getComputedStyle(p).display !== 'none'; })(),
+      startShown: (() => { const b = document.getElementById('startBtn'); return !!b && getComputedStyle(b).display !== 'none'; })()
     }));
-    ok('🗑️ 홈 화면에 캐릭터(병종) 선택 UI 가 없다', noClass.cards === 0 && noClass.panel === false, noClass);
+    ok('🎖️ 해금 후 홈에 병종 선택 6칸과 「전장으로」가 보인다',
+      homeUi.cards === 6 && homeUi.panel && homeUi.panelShown && homeUi.startShown, homeUi);
     await sleep(400);
   }
 

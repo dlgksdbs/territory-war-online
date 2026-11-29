@@ -1045,7 +1045,9 @@ export class Battle {
       p.aimId = input.aimId || 0;
       if (len > 0.04) {
         const nx = mx / Math.max(1, len), nz = mz / Math.max(1, len);
-        const yaw = input.yaw || 0;
+        /* 🌀 이동은 '시선' 기준 — 조준 보정(input.yaw)이 이동 방향을 휘게 하지 않도록
+           moveYaw 가 있으면 그쪽을 쓴다 (걸을 때 땅이 휘둘리는 느낌 방지) */
+        const yaw = (input.moveYaw === undefined ? input.yaw : input.moveYaw) || 0;
         // 조이스틱 방향 = 화면(시선) 기준 전후좌우
         const dir = joyToWorld(yaw, nx, nz);
         let wx = dir.x, wz = dir.z;

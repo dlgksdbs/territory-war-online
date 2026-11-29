@@ -579,12 +579,12 @@ export class PvpClient {
     if (!e.d) {
       if (p.dead) this.reviveMe(e);
       p.hp = e.hp;
-      /* 서버와 크게 벌어졌을 때만 위치를 되돌린다 (부활·순간이동) */
+      /* 서버와 많이 벌어졌을 때만 위치를 되돌린다 (부활·순간이동)
+         🌀 시야(camYaw)는 건드리지 않는다 — 서버 보정이 올 때마다 화면이 홱 도는 것 방지(2026-11-29).
+         몸 방향은 다음 프레임부터 다시 시선을 따라간다. */
       const d = Math.hypot(p.x - e.x, p.z - e.z);
       if (d > 2.6) {
         p.x = e.x; p.z = e.z;
-        p.yaw = e.w;
-        this.app.camYaw = p.yaw + Math.PI;
       }
       /* 서버 상태와 막기 상태기계를 맞춘다 (쿨타임은 서버가 더 길면 따른다) */
       if (!this.guardActive) p.guard = !!e.g;
@@ -628,7 +628,8 @@ export class PvpClient {
     p.severed = { armL: 0, armR: 0, legL: 0, legR: 0, head: 0 };
     p.armsLost = 0; p.legsLost = 0; p.sevMask = 0;
     b.playerDeadT = 0;
-    this.app.camYaw = p.yaw + Math.PI;
+    /* 🌀 부활할 때도 보던 시선 그대로 — 서버 스폰 각도로 화면을 홱 돌리지 않는다 (2026-11-29) */
+    p.yaw = this.app.camYaw + Math.PI;
     if (!b.units.includes(p)) { b.units.push(p); b.byId.set(p.id, p); b.buildOrder(); }
     const veil = $('#deadVeil');
     if (veil) veil.classList.remove('is-on');

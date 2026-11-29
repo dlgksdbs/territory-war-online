@@ -419,13 +419,22 @@ void main(){
   key.shadow.mapSize.set(2048, 2048);
   key.shadow.camera.near = 1;
   key.shadow.camera.far = 190;
-  key.shadow.camera.left = -46;
-  key.shadow.camera.right = 46;
-  key.shadow.camera.top = 46;
-  key.shadow.camera.bottom = -46;
-  key.shadow.bias = -0.0009;
-  key.shadow.normalBias = 0.035;
+  /* 🌀 2026-11-29 "움직일 때마다 바닥이 선풍기처럼 돈다" 제보 — 진짜 원인은 그림자 맵이었다.
+     · 그림자 카메라가 넓으면(±46) 텍셀 한 칸이 4.5cm → 평평한 바닥이 스스로를 그림자로
+       덮어(shadow acne) 바닥 전체가 어둡고, 그림자 카메라 밖 영역만 밝게 남아
+       **거대한 부채꼴 경계**가 지면을 가른다. 그 경계가 플레이어를 따라 움직이며 돈다.
+     · 그래서 ±38 로 좁혀 텍셀을 촘촘하게(3.7cm) 하고, normalBias 를 모바일 WebGL
+       (mediump)에서도 acne 가 0 이 되는 값으로 올렸다. */
+  key.shadow.camera.left = -38;
+  key.shadow.camera.right = 38;
+  key.shadow.camera.top = 38;
+  key.shadow.camera.bottom = -38;
+  key.shadow.bias = -0.0016;
+  key.shadow.normalBias = 0.11;
   key.shadow.radius = 2.2;
+  /* 텍셀 스냅용 기저 — 빛의 오른쪽/위 축 (SUN_DIR 이 고정이라 한 번만 만든다) */
+  const lightRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
+  const lightUp = new THREE.Vector3().crossVectors(SUN_DIR, lightRight).normalize();
   scene.add(key);
   scene.add(key.target);
   out.key = key;
@@ -933,16 +942,20 @@ void main() {
   });
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * TAU + rng() * 0.3;
-    const r = 16 + rng() * 30;
+    const r = 26 + rng() * 26;                 // 🌀 아레나(반경 17m) 밖으로 — 바닥을 쓸지 않게
     const sm = new THREE.Sprite(mistMat());
     sm.position.set(Math.cos(a) * r, 0.55 + rng() * 0.5, Math.sin(a) * r);
-    const sc = 12 + rng() * 16;
-    sm.scale.set(sc, sc * 0.42, 1);
-    sm.material.opacity = 0.04 + rng() * 0.05;
+    const sc = 10 + rng() * 12;
+    sm.scale.set(sc, sc * 0.34, 1);
+    sm.material.opacity = 0.03 + rng() * 0.035;
     sm.renderOrder = 2;
     scene.add(sm);
     groundMist.push({ s: sm, ph: rng() * TAU, x: sm.position.x, z: sm.position.z, sc });
   }
+  /* 🌫️ PVP 옥타곤에서는 안개 자락을 통째로 끈다 (작은 링 위를 거대한 판이 쓸고 지나간다) */
+  out.setMistHidden = (hidden) => {
+    for (const gm of groundMist) gm.s.visible = !hidden;
+  };
 
   /* 룬 제단 (가운데) — 마법사 스폰 지점 장식
      🌀 2026-11-29 "바닥이 계속 선풍기처럼 돌아" 제보:
@@ -1054,11 +1067,27 @@ void main() {
       gm.s.position.z = gm.z + Math.cos(t * 0.1 + gm.ph) * 1.6;
       gm.s.material.opacity = 0.035 + Math.sin(t * 0.35 + gm.ph) * 0.02;
     }
-    // 그림자 카메라를 플레이어 근처로 (원거리 해상도 확보)
+    /* 그림자 카메라를 플레이어 근처로 (원거리 해상도 확보)
+       🌀 다만 **그림자 텍셀 격자에 맞춰 스냅**한다 — 스냅 없이 따라가면 반 텍셀씩 어긋나며
+       그림자 경계가 바닥 위를 스르륵 기어다녀 '바닥이 돈다'로 보인다 (2026-11-29). */
     if (camPos) {
-      key.target.position.set(camPos.x, 0, camPos.z);
-      key.position.set(camPos.x + SUN_DIR.x * 70, SUN_DIR.y * 70, camPos.z + SUN_DIR.z * 70);
+      const cam = key.shadow.camera;
+      const texel = (cam.right - cam.left) / key.shadow.mapSize.x;
+      /* 목표점을 빛 기준 좌표(right·up·광선)로 바꿔 right/up 두 축만 텍셀 단위로 반올림하고
+         다시 월드로 되돌린다 — 그림자 텍셀이 월드 격자에 정확히 물린다 */
+      const ax = camPos.x, az = camPos.z;
+      const a = ax * lightRight.x + az * lightRight.z;
+      const b = ax * lightUp.x + az * lightUp.z;
+      const c = ax * SUN_DIR.x + az * SUN_DIR.z;
+      const as = Math.round(a / texel) * texel;
+      const bs = Math.round(b / texel) * texel;
+      const tx = lightRight.x * as + lightUp.x * bs + SUN_DIR.x * c;
+      const ty = lightRight.y * as + lightUp.y * bs + SUN_DIR.y * c;
+      const tz = lightRight.z * as + lightUp.z * bs + SUN_DIR.z * c;
+      key.target.position.set(tx, ty, tz);
+      key.position.set(tx + SUN_DIR.x * 70, ty + SUN_DIR.y * 70, tz + SUN_DIR.z * 70);
       key.target.updateMatrixWorld();
+      key.updateMatrixWorld();
     }
     return { tmpV };
   };

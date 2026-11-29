@@ -20,7 +20,9 @@
     "test:fullscreen": "node test/mobile-fullscreen.js",
     "test:look": "node test/mobile-look-lock.js",
     "test:pvp-look": "node test/mobile-pvp-look.js",
-    "test:live-fs": "node test/live-iphone-fullscreen.js"
+    "test:live-fs": "node test/live-iphone-fullscreen.js",
+    "test:pvp-land": "node test/mobile-pvp-land.js",
+    "test:look-touch": "node test/mobile-look-touch.js"
   },
   "engines": {
     "node": ">=18"

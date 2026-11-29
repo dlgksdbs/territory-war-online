@@ -460,6 +460,7 @@ export class PvpClient {
 
   /* ------------------------------------------------------------------ 전장 시작 */
   clearUnits() {
+    if (this.app && this.app.fx) { try { this.app.fx.buildShadows(null); } catch (e) { /* noop */ } }
     for (const [, u] of this.units) { u.removed = true; u.hideModel = true; }
     this.units.clear();
     for (const [, el] of this.plates) el.remove();
@@ -516,6 +517,10 @@ export class PvpClient {
     u.hideModel = false;
     this.units.set(r.s, u);
     if (this.app.unitRenderer) this.app.unitRenderer.addUnit(u, r.cls);
+    /* 🥊 접지 그림자 풀을 유닛 수에 맞춰 다시 만든다 (매트가 동적 그림자를 안 받으므로 필수) */
+    if (this.app.fx && this.app.battle) {
+      try { this.app.fx.buildShadows(this.app.battle.units); } catch (e) { /* noop */ }
+    }
     return u;
   }
 
@@ -739,7 +744,10 @@ export class PvpClient {
       if (b.player.dead) this.reviveMe(me);
       b.player.x = m.x; b.player.z = m.z; b.player.hp = m.hp;
       b.player.yaw = m.yaw;
-      this.app.camYaw = m.yaw + Math.PI;
+      /* 🌀 시선(camYaw)은 놓지 않는다 — 부활 메시지가 시야를 스폰 각도로 되돌리면
+         살아 있는 동안 민 드래그가 통째로 지워져 '시야가 안 움직인다'로 보인다.
+         (2026-11-29 실기기 제보: PVP 에서 부활 메시지가 반복될 때마다 화면이 제자리로 튕겼다)
+         몸 방향은 다음 프레임부터 시선을 따라간다. */
       return;
     }
     const u = this.units.get(m.to);

@@ -622,60 +622,37 @@ class App {
     window.addEventListener('pointercancel', (e) => { if (id !== null && e.pointerId === id) end(e); }, true);
   }
 
-  /* 🌀 시점 드래그 — "화면이 선풍기처럼 계속 돈다"(2026-11-29) 제보로 손질한 부분.
-     · 터치가 풀리지 않아 시점이 계속 돌아가는 일이 없도록, 놓친 pointerup / pointercancel /
-       lostpointercapture / 창 blur / 화면 전환(resize·orientation·전체화면) 까지 전부 놓아준다.
-     · 두번째 손가락이 시점 드래그를 가로채지 않는다 (이미 드래그 중이면 무시).
-     · 조이스틱(둘레 44px)·공격/막기 버튼(둘레 20px) 근처를 살짝 빗나간 터치로는 시점이 돌지 않는다.
-     · 손 떨림·탭으로 시점이 튀지 않게 6px 데드존을 둔다 (그만큼 움직여야 회전이 시작된다). */
+  /* 🌀 시점 드래그 — "화면 어디를 밀어도 시야가 즉시 따라온다" (2026-11-29 실기기 제보 2차)
+     ----------------------------------------------------------------
+     이전 판은 버튼 둘레를 넓게(18~44px) 잘라내고 `e.target === canvas` 만 받아서,
+     상단 아이콘 버튼 옆(세이프에어리어 때문에 버튼이 조금 더 내려온 자리)을 밀면
+     시야가 통째로 잠겼다. 이제는 이렇게 동작한다:
+       · **버튼 위에서 시작한 드래그도 시야를 돌린다.** 손가락이 6px 넘게 움직이면
+         그 터치는 '드래그'로 보고, 그 터치가 만들 click(버튼 눌림)은 취소한다.
+         움직이지 않고 톡 떼면 예전처럼 버튼이 눌린다 (탭/드래그 구분).
+       · 조이스틱과 열려 있는 시트·대기실·결과 카드만 제외한다 (모달은 시점을 잡으면 안 된다).
+       · 놓친 pointerup / pointercancel / lostpointercapture / 창 blur / 화면 전환까지 전부 놓아준다.
+       · 두번째 손가락은 무시, 6px 데드존으로 탭·손떨림 튐 방지, 데드존을 넘는 순간의
+         이동량도 그대로 반영한다(첫 6px 이 사라지지 않는다).
+       · 포인터 이벤트가 오지 않는 웹뷰를 위해 touch 이벤트 폴백도 함께 건다. */
   _bindLook() {
     const canvas = $('#gl');
     if (!canvas) return;
     let id = null, lx = 0, ly = 0, downX = 0, downY = 0, engaged = false;
+    let touchId = null;
     const DEAD = 6;
-    /* 이 영역에서 시작한 터치는 '시점 돌리기'가 아니다 — 조작 버튼과 그 둘레
-       (조이스틱은 엄지가 살짝 벗어나도 잡히도록 여유를 더 크게 둔다) */
-    const controlBlocks = () => {
-      const out = [];
-      const ids = [['joy', 44], ['actions', 20], ['attackBtn', 20], ['guardBtn', 20], ['skillBtn', 20], ['camBtn', 18], ['fsBtn', 18], ['menuBtn', 18]];
-      for (const [k, pad] of ids) {
-        const el = document.getElementById(k);
-        if (!el) continue;
-        const cs = getComputedStyle(el);
-        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
-        const r = el.getBoundingClientRect();
-        if (r.width < 1 || r.height < 1) continue;
-        out.push({ l: r.left - pad, t: r.top - pad, r: r.right + pad, b: r.bottom + pad });
-      }
-      return out;
+    /* 시점을 절대 빼앗지 않는 곳 — 조이스틱(이동 전용)과 열려 있는 모달 */
+    const NO_LOOK = '#joy, #joyKnob, .sheet.is-on, #pvpLobby.is-on, .result.is-on .result-card, #pvpResult.is-on, #redeemPanel:not([hidden])';
+    const blocked = (t) => !!(t && t.closest && t.closest(NO_LOOK));
+
+    /* 드래그로 판정된 터치의 click(버튼 눌림)을 한 번만 삼킨다 */
+    const eatClick = () => {
+      const kill = (ev) => { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); };
+      document.addEventListener('click', kill, true);
+      setTimeout(() => document.removeEventListener('click', kill, true), 700);
     };
-    const overControl = (x, y, boxes) => {
-      for (let i = 0; i < boxes.length; i++) {
-        const b = boxes[i];
-        if (x >= b.l && x <= b.r && y >= b.t && y <= b.b) return true;
-      }
-      return false;
-    };
-    const clear = () => { id = null; engaged = false; };
-    canvas.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
-      if (id !== null) return;                     // 이미 시점 드래그 중 — 다른 손가락 무시
-      if (e.target !== canvas) return;             // HUD 요소 위에서 시작했으면 시점 아님
-      if (overControl(e.clientX, e.clientY, controlBlocks())) return;
-      id = e.pointerId;
-      lx = downX = e.clientX; ly = downY = e.clientY;
-      engaged = false;
-      try { canvas.setPointerCapture(id); } catch (err) { /* noop */ }
-    });
-    canvas.addEventListener('pointermove', (e) => {
-      if (id === null || e.pointerId !== id) return;
-      const dx = e.clientX - lx, dy = e.clientY - ly;
-      lx = e.clientX; ly = e.clientY;
-      if (!engaged) {
-        /* 데드존 — 손 떨림·짧은 탭으로 시점이 튀지 않게 */
-        if (Math.hypot(e.clientX - downX, e.clientY - downY) < DEAD) return;
-        engaged = true;
-      }
+
+    const apply = (dx, dy) => {
       if (this.camMode === 'spectate') {
         if (!this.spectate) this._enterSpectate();
         const s = this.spectate;
@@ -687,17 +664,83 @@ class App {
         this.camYaw = normAngle(this.camYaw - dx * lookSens(LOOK_SENS));
         this.camPitch = clamp(this.camPitch - dy * lookSens(LOOK_PITCH_SENS), -1.15, 0.9);
       }
-    });
+    };
+
+    const begin = (pointerId, x, y, target) => {
+      if (id !== null) return false;               // 이미 시점 드래그 중 — 다른 손가락 무시
+      if (blocked(target)) return false;
+      id = pointerId;
+      lx = downX = x; ly = downY = y;
+      engaged = false;
+      return true;
+    };
+    const move = (pointerId, x, y) => {
+      if (id === null || pointerId !== id) return;
+      const dx = x - lx, dy = y - ly;
+      lx = x; ly = y;
+      if (!engaged) {
+        if (Math.hypot(x - downX, y - downY) < DEAD) return;
+        engaged = true;
+        eatClick();                                 // 버튼 위에서 시작했어도 드래그면 버튼은 취소
+      }
+      apply(dx, dy);
+    };
+    const clear = () => { id = null; engaged = false; touchId = null; };
     const end = (e) => {
       if (id === null) return;
       if (e && e.pointerId !== undefined && e.pointerId !== id) return;
       clear();
     };
-    canvas.addEventListener('pointerup', end);
-    canvas.addEventListener('pointercancel', end);
-    canvas.addEventListener('lostpointercapture', end);
+
+    /* --- 포인터 이벤트 (표준 경로) — 캔버스가 아니라 window 에서 받아 HUD 틈도 놓치지 않는다 */
+    window.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      /* 폴백 세션이 남아 있으면 정리하고 포인터 경로가 이긴다 */
+      if (typeof id === 'string') clear();
+      /* 🚫 setPointerCapture 는 쓰지 않는다 — 캡처하면 뒤따르는 click 까지 캔버스로
+         재타깃되어 메뉴·전체화면·시점 버튼이 눌리지 않는다 (2026-11-29 실측).
+         window 리스너만으로 이동·해제 이벤트를 모두 받는다. */
+      begin(e.pointerId, e.clientX, e.clientY, e.target);
+    }, true);
+    window.addEventListener('pointermove', (e) => { move(e.pointerId, e.clientX, e.clientY); }, true);
     window.addEventListener('pointerup', end, true);
     window.addEventListener('pointercancel', end, true);
+    window.addEventListener('lostpointercapture', end, true);
+
+    /* --- 터치 이벤트 폴백 — 포인터 이벤트를 아예 못 받는 웹뷰 전용.
+       🚨 포인터 이벤트가 있는 브라우저에서는 절대 개입하지 않는다:
+       프레임이 무거워 pointerdown 이 늦게 오면 폴백이 먼저 잡아 버려 포인터 경로가
+       통째로 무시되던 문제(2026-11-29 실측) 때문. */
+    let sawPointerDown = false;
+    window.addEventListener('pointerdown', () => { sawPointerDown = true; }, true);
+    const touchFallback = () => (typeof window.PointerEvent !== 'function') || !sawPointerDown;
+    window.addEventListener('touchstart', (e) => {
+      if (!touchFallback()) return;
+      if (touchId !== null || !e.changedTouches || !e.changedTouches.length) return;
+      const t = e.changedTouches[0];
+      if (blocked(e.target)) return;
+      touchId = t.identifier;
+      if (begin('touch:' + t.identifier, t.clientX, t.clientY, e.target)) {
+        if (this.camMode !== 'spectate') e.preventDefault();   // 스크롤·확대 방지
+      }
+    }, { capture: true, passive: false });
+    window.addEventListener('touchmove', (e) => {
+      if (touchId === null || !e.changedTouches) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier !== touchId) continue;
+        if (engaged && e.cancelable) e.preventDefault();
+        move('touch:' + t.identifier, t.clientX, t.clientY);
+      }
+    }, { capture: true, passive: false });
+    const touchEnd = (e) => {
+      if (touchId === null || !e.changedTouches) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === touchId) { touchId = null; clear(); }
+      }
+    };
+    window.addEventListener('touchend', touchEnd, true);
+    window.addEventListener('touchcancel', touchEnd, true);
+
     window.addEventListener('blur', clear);
     document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
     /* 화면 크기·회전·전체화면 전환으로 좌표계가 바뀌면 진행 중인 드래그를 놓는다 (튀는 회전 방지) */
@@ -888,6 +931,9 @@ class App {
     this.octagon = buildOctagon(this.scene);
     /* 매트 위에 마법진(룬)이 비쳐 보이지 않게 PVP 에서는 숨긴다 */
     if (this.world && this.world.rune) this.world.rune.visible = false;
+    /* 🌫️ 바닥 안개 자락은 PVP 옥타곤에서 끈다 — 지면 가까이에 깔린 거대한 스프라이트가
+       링 위를 쓸고 지나가며 '바닥이 선풍기처럼 돈다'로 보였다 (2026-11-29) */
+    if (this.world && this.world.setMistHidden) this.world.setMistHidden(true);
     if (this.pvp) this.pvp.octagon = { apothem: OCTAGON.apothem };
 
     /* 유닛 렌더러 — 병종별로 상세 슬롯을 넉넉히 잡아 PVP 인원 전원을 풀 디테일로 그린다 */
@@ -896,7 +942,8 @@ class App {
     for (const k of BUCKET_KEYS) { empty[k] = []; caps[k] = 18; }
     this.unitRenderer = new UnitRenderer(this.scene, { shadowUnits: true, detailCap: 18 });
     this.unitRenderer.build(empty, caps);
-    this.fx.buildShadows(null);
+    /* 🥊 PVP — 매트는 동적 그림자를 받지 않으므로(부채꼴 acne 제거) 유닛 발밑 접지 그림자를 켠다 */
+    this.fx.buildShadows(this.battle.units);
 
     const p = this.battle.player;
     p.x = init.spawn ? init.spawn.x : 0;
@@ -937,6 +984,7 @@ class App {
     if (this.pvp && this.pvp.inBattle) { this.pvp.exitToHome(); return; }
     if (this.octagon) { try { this.octagon.dispose(); } catch (e) { /* noop */ } this.octagon = null; }
     if (this.world && this.world.rune) this.world.rune.visible = true;
+    if (this.world && this.world.setMistHidden) this.world.setMistHidden(false);
     this.state = 'home';
     this.paused = true;
     this.camMode = 'fp';
@@ -1261,7 +1309,9 @@ class App {
       // 화면 흔들림 없음 — 걸음 헤드밥·호흡·공격/피격 반동·시선 롤을 모두 제거했다.
       // 카메라는 눈높이에 정확히 고정되고, 시점만 드래그한 그대로 유지된다.
       this.cam.position.set(p.x, (p.y || 0) + (p.dead ? 0.92 : eye), p.z);
-      this.camYaw = normAngle(p.yaw + Math.PI);
+      /* 🌀 시점은 camYaw 가 원본이다 — 여기서 p.yaw 로 되돌려 덮어쓰지 않는다.
+         (예전엔 매 프레임 camYaw = p.yaw + π 로 덮어써서, 전투가 멈춘 프레임·서버 보정 직후·
+          관전 전환 직후에는 방금 민 드래그가 통째로 지워져 '시야가 안 움직인다'로 보였다) */
       this.cam.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
       this.cam.fov = 62;
       this.cam.updateProjectionMatrix();

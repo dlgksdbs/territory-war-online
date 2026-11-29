@@ -1708,7 +1708,8 @@ export class FX {
         if (i >= this.shadowUnits.length) break;
         if (u.removed) { this.shadowMesh.setMatrixAt(i++, _hiddenM4); continue; }
         const s = u.radius * (u.dead ? 3.6 : 3.0) * (u.scale || 1);
-        _v1.set(u.x, 0.055, u.z);
+        /* 🥊 바닥 높이를 따라간다 — 옥타곤 매트(약 0.45m) 위에서도 발밑에 붙는다 */
+        _v1.set(u.x, (u.y || 0) + 0.03, u.z);
         _q1.setFromEuler(_e1.set(0, 0, 0));
         _v2.set(s, 1, s);
         _m1.compose(_v1, _q1, _v2);

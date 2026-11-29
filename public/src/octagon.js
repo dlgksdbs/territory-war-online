@@ -111,14 +111,20 @@ export function buildOctagon(scene) {
      🧽 매트는 완전 무광 — 반사광(반짝임)을 남기지 않는다 (2026-11-28 제보:
      "바닥이 너무 반짝거려"). roughness 1.0 · metalness 0 · envMapIntensity 0.04 로
      하늘·조명 반사를 거의 없애고, 색은 알베도만으로 낸다. */
+  const matTex = keep(matTexture());
+  matTex.anisotropy = 8;                        // 🌀 비스듬히 본 바닥의 띠(모아레) 억제
   const matMat = keep(new THREE.MeshStandardMaterial({
-    map: keep(matTexture()), roughness: 0.99, metalness: 0.0,
+    map: matTex, roughness: 0.99, metalness: 0.0,
     color: 0xcfd6e2, envMapIntensity: 0.04, emissive: 0x06080b
   }));
   const mat = new THREE.Mesh(keep(new THREE.CylinderGeometry(R_VERT, R_VERT, TOP, 8)), matMat);
   mat.name = 'octagonMat';
   mat.position.y = TOP / 2;
-  mat.receiveShadow = true;
+  /* 🌀 2026-11-29 실기기 제보 "움직일 때마다 바닥이 선풍기처럼 돈다" — 옥타곤 매트는
+     거대하고 평평해서 그림자 맵이 스스로를 덮는 acne 가 통째로 깔렸고, 그림자 카메라
+     밖 영역과의 부채꼴 경계가 플레이어를 따라 움직이며 '선풍기 날'처럼 보였다.
+     매트는 동적 그림자를 받지 않고, 대신 유닛마다 발밑 접지 그림자(fx 접지 그림자)를 쓴다. */
+  mat.receiveShadow = false;
   group.add(mat);
 
   /* 받침 — 매트 윗면 아래로 지형 바닥까지 (들쭉날쭉한 지형에 매트가 떠 보이지 않게) */
@@ -129,7 +135,7 @@ export function buildOctagon(scene) {
   );
   base.name = 'octagonBase';
   base.position.y = TOP - baseH / 2;
-  base.receiveShadow = true;
+  base.receiveShadow = false;
   group.add(base);
 
   /* ------------------------------------------------------- 기둥 + 케이지 */
@@ -199,12 +205,13 @@ export function buildOctagon(scene) {
   /* 매트 둘레의 은은한 금빛 테두리 (8각) — 깜박이는 발광은 뺐다 (바닥 반짝임 제보) */
   const edge = new THREE.Mesh(
     keep(new THREE.RingGeometry(R_VERT * 0.90, R_VERT * 0.935, 8, 1)),
-    keep(new THREE.MeshBasicMaterial({ color: 0xd8b677, transparent: true, opacity: 0.16, side: THREE.DoubleSide }))
+    keep(new THREE.MeshBasicMaterial({ color: 0xd8b677, transparent: true, opacity: 0.16, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
   );
   edge.name = 'octagonEdge';
   edge.rotation.x = -Math.PI / 2;
   edge.rotation.z = Math.PI / 8;
-  edge.position.y = TOP + 0.006;
+  edge.position.y = TOP + 0.012;
   group.add(edge);
 
   scene.add(group);

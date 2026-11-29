@@ -263,8 +263,11 @@ function ok(name, cond, extra) {
     const edgeOpAfter = edges.map((o) => o.material.opacity);
     return { list, terr, clearcoatFloors, floorLike, dampInfo, edgeOp, edgeOpAfter };
   });
-  const badMat = mats.list.filter((m) => !((m.rough || 0) >= 0.9 && (m.metal || 0) <= 0.03 && (m.env || 0) <= 0.1));
-  ok('🧽 옥타곤 매트·받침이 차분한 무광이다 (roughness ≥ 0.9 · metalness ≤ 0.03 · envMap ≤ 0.1)',
+  /* 🖤 2026-11-29 "바닥을 그냥 검은 색으로" — 매트·받침은 이제 무조명 MeshBasicMaterial.
+     조명을 아예 받지 않으므로 반사·스페큘러가 있을 수 없다 (무광 검사는 표준재질에만 적용). */
+  const badMat = mats.list.filter((m) => !(m.type === 'MeshBasicMaterial' ||
+    ((m.rough || 0) >= 0.9 && (m.metal || 0) <= 0.03 && (m.env || 0) <= 0.1)));
+  ok('🧽 옥타곤 매트·받침이 차분한 무광이다 (무조명 단색 · 표준재질이면 roughness ≥ 0.9)',
     mats.list.length === 2 && badMat.length === 0,
     badMat.length ? badMat : mats.list.map((m) => m.name + ' r' + m.rough + ' m' + m.metal + ' e' + m.env));
   ok('🧽 솔로 전장 지면도 무광이다 (roughness ≥ 0.95 · metalness 0 · envMap ≤ 0.1)',
@@ -272,8 +275,9 @@ function ok(name, cond, extra) {
   ok('🧽 바닥에 젖은 광택(clearcoat) 재질이 남아 있지 않다',
     mats.clearcoatFloors === 0 && !!mats.dampInfo && mats.dampInfo.type === 'MeshLambertMaterial' && mats.dampInfo.clearcoat === null,
     { clearcoatFloors: mats.clearcoatFloors, damp: mats.dampInfo });
-  ok('🧽 매트 테두리 발광이 깜박이지 않는다 (시간이 지나도 불투명도 그대로)',
-    mats.edgeOp.length >= 1 && mats.edgeOp.every((v, i) => Math.abs(v - mats.edgeOpAfter[i]) < 1e-6),
+  ok('🧽 매트 위 장식 링이 없거나(제거) 깜박이지 않는다 (시간이 지나도 불투명도 그대로)',
+    mats.edgeOp.length === 0 ||
+    mats.edgeOp.every((v, i) => Math.abs(v - mats.edgeOpAfter[i]) < 1e-6),
     { before: mats.edgeOp, after: mats.edgeOpAfter });
 
   /* ===== 5. 바닥 픽셀 — 번들거림(하얗게 타는 픽셀) ===== */

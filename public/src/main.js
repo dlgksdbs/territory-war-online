@@ -36,6 +36,9 @@ const SPEC_SENS = 0.0079;        // 관전 카메라 좌우
 const SPEC_PITCH_SENS = 0.0062;  // 관전 카메라 상하
 const FS_SENS_BOOST = 1.27;      // 전체화면 보정 배율
 const lookSens = (base) => base * (isFullscreen() ? FS_SENS_BOOST : 1);
+/* 🖱️ PC 마우스(포인터 락) 시점 배율 — 화면 드래그 감도에 대한 비율.
+   마우스는 화면을 끌지 않고도 계속 움직이므로 드래그보다 둔하게 두어야 FPS 감각이 맞는다. */
+const MOUSE_LOCK_SENS_MUL = 0.40;
 
 /* 각도를 -π..π 로 접는다.
    🌀 시야(p.yaw ↔ camYaw)는 매 프레임 서로에게 +π 를 더하며 값을 주고받는다.
@@ -423,7 +426,7 @@ class App {
     }, true);
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') this._closeRedeem(); });
     $('#camBtn').addEventListener('click', () => this.cycleCamera());
-    $('#menuBtn').addEventListener('click', () => { $('#menuSheet').classList.add('is-on'); this.paused = true; });
+    $('#menuBtn').addEventListener('click', () => { if (this._unlockMouse) this._unlockMouse(); $('#menuSheet').classList.add('is-on'); this.paused = true; });
     this._bindFullscreen();
     $('#menuSheet').addEventListener('click', (e) => {
       const b = e.target.closest('button');
@@ -521,6 +524,7 @@ class App {
     this._bindJoystick();
     this._bindLook();
     this._bindKeys();
+    this._bindMouse();
   }
 
   _bindKeys() {
@@ -548,6 +552,160 @@ class App {
         const gb = $('#guardBtn'); if (gb) gb.classList.remove('is-held');
       }
     });
+  }
+
+  /* ========================================================= 🖱️ PC 마우스 조작
+     2026-12-03 요청: "베틀아레나 피브이피 ... 컴퓨터키 때리기 좌 막기 우"
+     -----------------------------------------------------------------------
+     · 전장 화면을 좌클릭하면 마우스가 잠기고(포인터 락) 마우스를 움직이는 만큼
+       시야가 돈다 — FPS 방식. Esc 를 누르면 커서가 풀려 HUD 버튼을 누를 수 있다.
+       (잠금을 브라우저가 막는 환경에서는 예전처럼 화면 드래그로 시점을 돌린다)
+     · 좌클릭 = 때리기 (누르고 있으면 계속 연타/자동 공격, 지금까지 공격 버튼과 같은 규칙)
+     · 우클릭 = 막기 (누르는 동안 막기 · PVP 는 기존 검 막기 규칙: 최대 1초 유지 + 2초 쿨)
+     · 우클릭 컨텍스트 메뉴는 전장에서 뜨지 않는다.
+     · pointerType === 'mouse' 만 받아서 폰 터치 조작은 그대로다 (터치·조이스틱 불변). */
+  _bindMouse() {
+    const canvas = $('#gl');
+    if (!canvas) return;
+    this.mouse = { locked: false, atk: false, guard: false, lockError: false };
+    const isLocked = () => document.pointerLockElement === canvas;
+    const playable = () => this.state === 'battle' && !this.paused;
+
+    /* ---------------------------------------------------------- 마우스 잠금 */
+    const lock = () => {
+      if (isLocked()) return;
+      try {
+        const r = canvas.requestPointerLock();
+        /* 최신 Chrome 은 Promise 를 돌려준다 — 거절(잠금 직후 재요청 제한 등)은 조용히 넘긴다 */
+        if (r && typeof r.catch === 'function') r.catch(() => { /* 드래그 시점으로 계속 */ });
+      } catch (e) { /* 잠금 미지원 브라우저 */ }
+    };
+    this._lockMouse = lock;
+    this._unlockMouse = () => {
+      if (!document.pointerLockElement) return;
+      try { document.exitPointerLock(); } catch (e) { /* noop */ }
+    };
+
+    /* ------------------------------------------------------ 때리기 · 막기 */
+    const attackDown = () => {
+      if (this.mouse.atk) return;
+      this.mouse.atk = true;
+      /* ⚔️ 막기 유지 중에 베기 — 막기를 풀고 공격 (공격 버튼·Space 와 같은 규칙) */
+      if (this.battle && this.battle.pvp && this.pvp) this.pvp.cancelGuardForAttack();
+      this.attackHeld = true;
+      this.input.attack = true;
+      this._aimAssist();
+      this._hidePcHint();
+    };
+    const attackUp = () => {
+      this.mouse.atk = false;
+      this.attackHeld = false;
+    };
+    const guardDown = () => {
+      if (this.mouse.guard) return;
+      this.mouse.guard = true;
+      this._hidePcHint();
+      if (this.battle && this.battle.pvp && this.pvp) { this.pvp.pressGuard(); return; }
+      this.input.guard = true;
+      this.guardMinT = Math.max(this.guardMinT || 0, 0.40);   // 톡 눌러도 0.4초는 막힌다
+      const gb = $('#guardBtn'); if (gb) gb.classList.add('is-held');
+    };
+    const guardUp = () => {
+      if (!this.mouse.guard) return;
+      this.mouse.guard = false;
+      if (this.battle && this.battle.pvp && this.pvp) { this.pvp.tapRelease(); return; }
+      this.input.guard = false;
+      const gb = $('#guardBtn'); if (gb) gb.classList.remove('is-held');
+    };
+    this._mouseReleaseAll = () => { attackUp(); guardUp(); };
+
+    /* -------------------------------------------------------------- 입력 */
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      if (!playable()) return;
+      if (e.button !== 0 && e.button !== 2) return;
+      /* 첫 클릭이 잠금을 걸고, 그 클릭은 그대로 때리기/막기로도 동작한다 */
+      lock();
+      if (e.button === 0) {
+        e.preventDefault();
+        if (this.camMode !== 'spectate') attackDown();
+      } else {
+        e.preventDefault();
+        if (this.camMode !== 'spectate') guardDown();
+      }
+    });
+    /* 버튼을 놓치는 경우(캔버스 밖에서 놓기·창 전환)까지 받아 입력이 굳지 않게 */
+    window.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      if (e.button === 0) attackUp();
+      else if (e.button === 2) guardUp();
+    }, true);
+    window.addEventListener('pointercancel', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      this._mouseReleaseAll();
+    }, true);
+
+    /* 우클릭 = 막기 — 전장에서는 브라우저 메뉴가 뜨지 않는다 */
+    document.addEventListener('contextmenu', (e) => {
+      if (this.state === 'battle') e.preventDefault();
+    }, true);
+
+    /* ------------------------------------------------- 포인터 락 시점 회전 */
+    window.addEventListener('pointermove', (e) => {
+      if (!isLocked() || this.state !== 'battle' || this.paused) return;
+      const dx = e.movementX || 0, dy = e.movementY || 0;
+      if (!dx && !dy) return;
+      if (typeof this._lookApply === 'function') this._lookApply(dx, dy, MOUSE_LOCK_SENS_MUL);
+    }, true);
+
+    document.addEventListener('pointerlockchange', () => {
+      const on = isLocked();
+      this.mouse.locked = on;
+      const root = $('#app');
+      if (root) root.classList.toggle('is-mouselock', on);
+      if (on) {
+        this._showPcHint(4200, '잠김');
+      } else {
+        /* 커서를 되찾으면 눌린 입력을 모두 놓는다 (굳은 연타·막기 방지) */
+        this._mouseReleaseAll();
+        if (typeof this._lookClear === 'function') this._lookClear();
+      }
+    });
+    document.addEventListener('pointerlockerror', () => {
+      if (this.mouse.lockError) return;
+      this.mouse.lockError = true;
+      if (this.state === 'battle') this._toast('🖱️ 마우스 잠금은 브라우저가 막았어 · 드래그로 시점');
+    });
+    window.addEventListener('blur', () => this._mouseReleaseAll());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this._mouseReleaseAll(); });
+  }
+
+  /* ------------------------------------------------------ 🖱️ PC 안내 배지 */
+  _isMouseDevice() {
+    const nav = window.navigator || {};
+    const touch = (nav.maxTouchPoints || 0) > 0;
+    let fine = false;
+    try {
+      fine = !!(window.matchMedia && (window.matchMedia('(any-pointer: fine)').matches || window.matchMedia('(hover: hover)').matches));
+    } catch (e) { fine = false; }
+    /* 마우스가 있는 화면 = 정밀 포인터가 있거나, 터치점이 아예 없는 데스크톱 브라우저 */
+    return fine || !touch;
+  }
+  _showPcHint(ms, mode) {
+    const el = $('#pcHint');
+    if (!el || !this._isMouseDevice()) return;
+    el.textContent = mode === '잠김'
+      ? '🖱️ 마우스 잠김 · 좌클릭 때리기 · 우클릭 막기 · Esc 커서'
+      : '🖱️ PC · 좌클릭 때리기 · 우클릭 막기 · Esc 커서';
+    el.classList.add('is-on');
+    clearTimeout(this._pcHintT);
+    this._pcHintT = setTimeout(() => el.classList.remove('is-on'), ms || 20000);
+  }
+  _hidePcHint() {
+    const el = $('#pcHint');
+    if (!el) return;
+    clearTimeout(this._pcHintT);
+    el.classList.remove('is-on');
   }
 
   /* 🖥️ 전체화면 — 홈 상단 · PVP 대기실 · 전장 HUD 의 ⛶ 버튼이 같은 상태를 공유한다 */
@@ -655,19 +813,22 @@ class App {
       setTimeout(() => document.removeEventListener('click', kill, true), 700);
     };
 
-    const apply = (dx, dy) => {
+    const apply = (dx, dy, k) => {
+      const mul = k === undefined ? 1 : k;
       if (this.camMode === 'spectate') {
         if (!this.spectate) this._enterSpectate();
         const s = this.spectate;
-        s.yaw -= dx * lookSens(SPEC_SENS);        // 1인칭과 같은 방향 (예전엔 부호가 반대라 화면이 거꾸로 돌았다)
-        s.pitch = clamp(s.pitch - dy * lookSens(SPEC_PITCH_SENS), -1.50, 0.92);
+        s.yaw -= dx * lookSens(SPEC_SENS) * mul;        // 1인칭과 같은 방향 (예전엔 부호가 반대라 화면이 거꾸로 돌았다)
+        s.pitch = clamp(s.pitch - dy * lookSens(SPEC_PITCH_SENS) * mul, -1.50, 0.92);
         this._spectateIdle = 0;
       } else {
         // 1인칭 — 화면을 민 방향으로 고개가 돈다
-        this.camYaw = normAngle(this.camYaw - dx * lookSens(LOOK_SENS));
-        this.camPitch = clamp(this.camPitch - dy * lookSens(LOOK_PITCH_SENS), -1.15, 0.9);
+        this.camYaw = normAngle(this.camYaw - dx * lookSens(LOOK_SENS) * mul);
+        this.camPitch = clamp(this.camPitch - dy * lookSens(LOOK_PITCH_SENS) * mul, -1.15, 0.9);
       }
     };
+    /* 🖱️ 포인터 락(PC) 시점도 같은 함수를 쓴다 — 감도만 배율로 다르다 */
+    this._lookApply = apply;
 
     const begin = (pointerId, x, y, target) => {
       if (id !== null) return false;               // 이미 시점 드래그 중 — 다른 손가락 무시
@@ -697,7 +858,8 @@ class App {
 
     /* --- 포인터 이벤트 (표준 경로) — 캔버스가 아니라 window 에서 받아 HUD 틈도 놓치지 않는다 */
     window.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      /* 🖱️ 마우스는 좌클릭만, 마우스가 잠긴 동안(포인터 락)은 시점이 마우스 이동을 따르므로 드래그를 받지 않는다 */
+      if (e.pointerType === 'mouse' && (e.button !== 0 || document.pointerLockElement)) return;
       /* 폴백 세션이 남아 있으면 정리하고 포인터 경로가 이긴다 */
       if (typeof id === 'string') clear();
       /* 🚫 setPointerCapture 는 쓰지 않는다 — 캡처하면 뒤따르는 click 까지 캔버스로
@@ -879,6 +1041,8 @@ class App {
     this._aimOn = false; this._aimKey = '';
     const sh = document.getElementById('specHint'); if (sh) sh.classList.remove('is-on');
     this._syncHUD(true);
+    /* 🖱️ PC 안내 — 마우스가 있는 화면에서만, 몇 초 뒤 사라진다 */
+    this._showPcHint();
     if (this.audio) { try { this.audio.resume(); } catch (e) { /* noop */ } }
     if (!this._raf) this.loop();
   }
@@ -990,10 +1154,13 @@ class App {
     this._hudCache = {};
     this._syncHUD(true);
     this.pvp.updateScore(true);
+    this._showPcHint();
     if (!this._raf) this.loop();
   }
 
   toHome() {
+    /* 🖱️ PC — 홈에서는 마우스가 잠겨 있으면 안 된다 (커서가 필요하다) */
+    if (this._unlockMouse) this._unlockMouse();
     /* PVP 전투 중이면 방에서 나간 뒤 홈으로 (exitToHome 이 다시 toHome 을 부른다) */
     if (this.pvp && this.pvp.inBattle) { this.pvp.exitToHome(); return; }
     if (this.octagon) { try { this.octagon.dispose(); } catch (e) { /* noop */ } this.octagon = null; }
@@ -1673,6 +1840,8 @@ class App {
     $('#resAlive').textContent = Math.max(0, b.countAlive('ally') - 1).toLocaleString();
     $('#resGrow').textContent = growthLabel(this.progress.kills);
     $('#result').classList.add('is-on');
+    /* 🖱️ PC — 결과 카드의 버튼을 누를 수 있게 마우스 잠금을 풉는다 */
+    if (this._unlockMouse) this._unlockMouse();
     this.progress.kills = b.playerKills;
     saveProgress(this.progress);
     this.paused = true;
@@ -1869,6 +2038,17 @@ window.BA = {
   get battle() { return app.battle; },
   /* 🥊 PVP 옥타곤 링 정보 (테스트·디버그) */
   oct: () => (app.octagon ? app.octagon.info() : null),
+  /* 🖱️ PC 마우스 조작 상태 (테스트·디버그) — 좌클릭 때리기 / 우클릭 막기 / 포인터 락 */
+  mouse: () => ({
+    locked: document.pointerLockElement === document.getElementById('gl'),
+    isMouseDevice: app._isMouseDevice(),
+    down: { atk: !!(app.mouse && app.mouse.atk), guard: !!(app.mouse && app.mouse.guard) },
+    attack: !!app.attackHeld, inputAttack: !!app.input.attack, guard: !!app.input.guard,
+    guardMinT: +((app.guardMinT || 0)).toFixed(3),
+    pvpGuard: !!(app.pvp && app.pvp.guardActive),
+    hint: !!(document.getElementById('pcHint') && document.getElementById('pcHint').classList.contains('is-on')),
+    hintText: (document.getElementById('pcHint') || {}).textContent || ''
+  }),
   ground: (x, z) => groundY(x, z, !!(app.battle && app.battle.pvp)),
   /* 🥊 옥타곤 경계 계산 (테스트용) */
   ring: (x, z) => clampOctagon(x, z),

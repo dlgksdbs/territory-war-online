@@ -11,11 +11,14 @@ import * as THREE from 'three';
 import { OCTAGON, octagonMatTop, octagonMatBottom } from './ground.js';
 import { makeCanvas } from './textures.js';
 
-/* 🖤 매트 바닥 — 무늬·질감·조명·그림자를 전부 뺀 균일한 단색.
-   (2026-11-29 실기기 제보: "움직일 때마다 바닥이 선풍기처럼 돈다" → "바닥을 그냥 검은 색으로 바꿔줘")
-   텍스처·마킹·중앙 원이 없고, MeshBasicMaterial 이라 조명·스페큘러·그림자·톤 변화가
-   하나도 없다. 픽셀 단위로 완전히 같은 색이라 움직여도 일렁이거나 돌아 보일 수가 없다. */
-const FLOOR_COLOR = 0x0b0c0f;          // 균일한 다크 차콜(거의 검정)
+/* 🩶 매트 바닥 — 무늬·질감·조명·그림자를 전부 뺀 균일한 무광 회색.
+   (2026-11-29 실기기 제보: "움직일 때마다 바닥이 선풍기처럼 돈다" → "바닥을 그냥 검은 색으로")
+   (2026-12-03 요청: "베틀아레나 피브이피 바닥색깔 회색으로" → 검정에서 회색으로)
+   텍스처·마킹·중앙 원이 없고, MeshBasicMaterial + toneMapped:false 라 조명·스페큘러·
+   그림자·톤매핑 변화가 하나도 없다. 픽셀 단위로 완전히 같은 색이라 움직여도 일렁이거나
+   돌아 보일 수가 없고, 화면에 보이는 색이 정확히 이 값이다(눈부심 없는 무광 회색). */
+const FLOOR_COLOR = 0x808080;          // 균일한 무광 회색(중간 톤)
+const FLOOR_BASE_COLOR = 0x45484d;     // 매트를 받치는 옆면 — 매트보다 한 단계 어두운 회색
 
 /* 철망 케이지 텍스처 (투명 배경 + 대각 격자)
    🕵️ 2026-11-29 진단: 화면을 하얗게 덮던 "선풍기 날"의 정체가 바로 이 철망이었다.
@@ -60,7 +63,7 @@ export function buildOctagon(scene) {
      🖤 무늬 없는 단색 바닥 — MeshBasicMaterial(조명 계산 없음) + map 없음 + receiveShadow false.
      조명을 아예 안 받으므로 태양·횃불·그림자 카메라가 어떻게 움직여도 매트 색은 픽셀 하나
      바뀌지 않는다. (2026-11-29 "바닥 선풍기" 최종 처방: 무늬·텍스처·조명·그림자 전부 제거) */
-  const matMat = keep(new THREE.MeshBasicMaterial({ color: FLOOR_COLOR }));
+  const matMat = keep(new THREE.MeshBasicMaterial({ color: FLOOR_COLOR, toneMapped: false }));
   const mat = new THREE.Mesh(keep(new THREE.CylinderGeometry(R_VERT, R_VERT, TOP, 8)), matMat);
   mat.name = 'octagonMat';
   mat.position.y = TOP / 2;
@@ -69,14 +72,17 @@ export function buildOctagon(scene) {
   group.add(mat);
 
   /* 받침 — 매트 윗면 아래로 지형 바닥까지 (들쭉날쭉한 지형에 매트가 떠 보이지 않게)
-     역시 조명을 안 받는 단색 재질 — 옆면에서 반사광이 일렁이지 않는다. */
-  const baseH = Math.max(0.34, (MAT_TOP - MAT_BOTTOM) + 0.02);
+     역시 조명을 안 받는 단색 재질 — 옆면에서 반사광이 일렁이지 않는다.
+     🩶 2026-12-03: 받침 윗면을 매트 윗면과 똑같은 높이에 두면 두 면이 정확히 겹쳐
+        지-파이팅(검은 회색 삼각형이 번갈아 깜박)이 생깁니다. 회색 매트에서는 눈에 띄므로
+        받침을 2cm 내려 매트 아래로 숨깁니다. */
+  const baseH = Math.max(0.34, (MAT_TOP - MAT_BOTTOM) + 0.04);
   const base = new THREE.Mesh(
     keep(new THREE.CylinderGeometry(R_VERT + 0.16, R_VERT + 0.34, baseH, 8)),
-    keep(new THREE.MeshBasicMaterial({ color: 0x07080a }))
+    keep(new THREE.MeshBasicMaterial({ color: FLOOR_BASE_COLOR, toneMapped: false }))
   );
   base.name = 'octagonBase';
-  base.position.y = TOP - baseH / 2;
+  base.position.y = TOP - baseH / 2 - 0.02;
   base.receiveShadow = false;
   base.castShadow = false;
   group.add(base);
@@ -161,7 +167,8 @@ export function buildOctagon(scene) {
       floor: {
         mat: {
           type: matMat.type, map: !!matMat.map, color: '#' + matMat.color.getHexString(),
-          receive: mat.receiveShadow, cast: mat.castShadow, lit: !!(matMat.isMeshBasicMaterial === true ? false : true)
+          receive: mat.receiveShadow, cast: mat.castShadow, lit: !!(matMat.isMeshBasicMaterial === true ? false : true),
+          toneMapped: !!matMat.toneMapped
         },
         base: { type: base.material.type, map: !!base.material.map, color: '#' + base.material.color.getHexString(), receive: base.receiveShadow },
         edge: !!(group.getObjectByName('octagonEdge'))

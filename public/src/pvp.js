@@ -873,6 +873,8 @@ export class PvpClient {
     if (note) note.textContent = isHost ? '다시 하기를 누르면 같은 팀·병종으로 새 라운드' : '방장이 다시 시작할 수 있다';
     el.classList.add('is-on');
     this.app.paused = true;
+    /* 🖱️ PC — 결과 카드 버튼을 누를 수 있게 마우스 잠금을 푼다 */
+    if (this.app._unlockMouse) this.app._unlockMouse();
     this.app.attackHeld = false;
     this.app.input.attack = false;
     this.resetGuard();

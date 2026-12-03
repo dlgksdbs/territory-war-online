@@ -388,6 +388,16 @@ html.is-pseudo-fullscreen body { height: 100dvh; height: var(--ba-vh, 100dvh); }
   background: rgba(12, 14, 20, .7); border: 1px solid rgba(232,194,122,.32); pointer-events: none;
 }
 #battle.is-spectate .spec-hint { display: block; }
+/* 🖱️ PC 조작 안내 — 마우스가 있는 화면의 전장에서 몇 초만 뜨는 작은 배지 */
+.pc-hint {
+  display: none; position: absolute; left: 50%; top: calc(62px + env(safe-area-inset-top));
+  transform: translateX(-50%); padding: 4px 10px; border-radius: 8px;
+  font-size: 8.5px; letter-spacing: .02em; color: #cfe0f2; white-space: nowrap;
+  background: rgba(12, 14, 20, .74); border: 1px solid rgba(150, 180, 215, .34);
+  pointer-events: none; opacity: 0; transition: opacity .25s;
+}
+.pc-hint.is-on { display: block; opacity: 1; }
+#battle.is-spectate .pc-hint { top: calc(86px + env(safe-area-inset-top)); }
 #battle.is-spectate .hud-bottom .actions,
 #battle.is-spectate .player-status,
 #battle.is-spectate .aim-gauge,

@@ -23,7 +23,8 @@
     "test:live-fs": "node test/live-iphone-fullscreen.js",
     "test:pvp-land": "node test/mobile-pvp-land.js",
     "test:look-touch": "node test/mobile-look-touch.js",
-    "test:pvp-red": "node test/mobile-pvp-red.js"
+    "test:pvp-red": "node test/mobile-pvp-red.js",
+    "test:pc": "node test/pc-mouse.js"
   },
   "engines": {
     "node": ">=18"

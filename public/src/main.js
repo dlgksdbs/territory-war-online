@@ -97,6 +97,9 @@ class App {
     this._spectateIdle = 0;
     this._aimOn = false;
     this._aimKey = '';
+    /* 🖥️ 입력 모드 — PC(마우스·키보드) / 터치. 화면에 맞게 처음 정해지고, 입력을 받을 때마다 바뀐다 (_bindInputMode) */
+    this.inputMode = 'pc';
+    this._inputModeApplied = false;
     this.qualityStep = 2;      // 2 = 최고, 1 = 중간(그림자 끔), 0 = 절약(해상도 낮춤)
     this._ftSamples = [];
     this._raf = null;
@@ -525,6 +528,7 @@ class App {
     this._bindLook();
     this._bindKeys();
     this._bindMouse();
+    this._bindInputMode();
   }
 
   _bindKeys() {
@@ -541,6 +545,8 @@ class App {
       if (e.code === 'Digit1') this.castSpell('fire');
       if (e.code === 'Digit2') this.castSpell('lightning');
       if (e.code === 'Digit3') this.castSpell('ice');
+      /* 🖥️ PC — 화면의 스킬 버튼(매화 일섬)을 숨긴 만큼 키로도 쓸 수 있게 */
+      if (e.code === 'KeyQ' && !e.repeat) this.useSkill();
       if (e.code === 'KeyP') this.cycleCamera();
     });
     window.addEventListener('keyup', (e) => {
@@ -680,23 +686,80 @@ class App {
     document.addEventListener('visibilitychange', () => { if (document.hidden) this._mouseReleaseAll(); });
   }
 
-  /* ------------------------------------------------------ 🖱️ PC 안내 배지 */
-  _isMouseDevice() {
+  /* --------------------------------- 🖥️ 입력 모드 (PC / 터치) · 🖱️ PC 안내 배지
+     2026-12-03 요청: "컴터로 하면 버튼 안 뜨게"
+     -----------------------------------------------------------------------
+     · 마우스·키보드로 하는 화면(데스크톱)에서는 조이스틱·베기·막기 같은 모바일
+       온스크린 버튼을 숨긴다 (#app.is-pc → style.css).
+     · 폰·태블릿(터치)에서는 지금처럼 그대로 보인다 (#app.is-touch).
+     · 터치 노트북처럼 둘 다 있는 기기는 '마지막으로 쓴 입력'을 따른다 —
+       손가락으로 누르면 터치 버튼이 나타나고, 마우스를 누르면 다시 숨는다. */
+  _detectInputMode() {
     const nav = window.navigator || {};
-    const touch = (nav.maxTouchPoints || 0) > 0;
-    let fine = false;
+    const touchPoints = nav.maxTouchPoints || 0;
+    let fine = false, hover = false;
     try {
-      fine = !!(window.matchMedia && (window.matchMedia('(any-pointer: fine)').matches || window.matchMedia('(hover: hover)').matches));
-    } catch (e) { fine = false; }
-    /* 마우스가 있는 화면 = 정밀 포인터가 있거나, 터치점이 아예 없는 데스크톱 브라우저 */
-    return fine || !touch;
+      if (window.matchMedia) {
+        fine = !!window.matchMedia('(any-pointer: fine)').matches;
+        hover = !!window.matchMedia('(hover: hover)').matches;
+      }
+    } catch (e) { fine = false; hover = false; }
+    /* 마우스가 붙은 화면 = 정밀 포인터 + 호버가 된다 (터치 노트북도 여기 들어온다) */
+    if (fine && hover) return 'pc';
+    /* 정밀 포인터가 없고 터치점이 있는 화면 = 폰·태블릿 */
+    if (touchPoints > 0) return 'touch';
+    /* 둘 다 애매한 옛 브라우저 — 예전처럼 마우스 화면으로 본다 */
+    return fine || touchPoints === 0 ? 'pc' : 'touch';
+  }
+  _applyInputMode(mode) {
+    const next = mode === 'touch' ? 'touch' : 'pc';
+    if (this._inputModeApplied && this.inputMode === next) return;
+    this.inputMode = next;
+    this._inputModeApplied = true;
+    const root = document.getElementById('app');
+    if (root) {
+      root.classList.toggle('is-pc', next === 'pc');
+      root.classList.toggle('is-touch', next === 'touch');
+    }
+    /* 관전 안내 문구는 조작법이 다르다 — PC 에는 조이스틱이 없으니 WASD 로 알려준다 */
+    const spec = document.getElementById('specHint');
+    if (spec) {
+      spec.textContent = next === 'pc'
+        ? '🎬 관전 중 · WASD 이동 · 마우스로 시점 · 👁️ 로 참전'
+        : '🎬 관전 중 · 조이스틱으로 이동 · 드래그로 시점 · 👁️ 로 참전';
+    }
+    /* PC 로 바뀌는 순간, 화면에서 사라지는 터치 버튼에 남아 있던 입력을 놓는다 */
+    if (next === 'pc') {
+      this.input.mx = 0;
+      this.input.mz = 0;
+      const atk = $('#attackBtn');
+      if (atk) atk.classList.remove('is-held');
+      const gd = $('#guardBtn');
+      if (gd) gd.classList.remove('is-held');
+    }
+  }
+  _bindInputMode() {
+    this._applyInputMode(this._detectInputMode());
+    /* 첫 입력의 종류로 다시 판별 — 터치 노트북에서 손가락/마우스 전환 */
+    window.addEventListener('pointerdown', (e) => {
+      const t = e.pointerType;
+      if (t === 'touch' || t === 'pen') this._applyInputMode('touch');
+      else if (t === 'mouse') this._applyInputMode('pc');
+    }, true);
+    /* 포인터 이벤트가 아예 없는 옛 웹뷰 — 터치 시작만 따로 받는다 */
+    window.addEventListener('touchstart', () => {
+      if (typeof window.PointerEvent !== 'function') this._applyInputMode('touch');
+    }, { capture: true, passive: true });
+  }
+  _isMouseDevice() {
+    return this.inputMode === 'pc';
   }
   _showPcHint(ms, mode) {
     const el = $('#pcHint');
     if (!el || !this._isMouseDevice()) return;
     el.textContent = mode === '잠김'
-      ? '🖱️ 마우스 잠김 · 좌클릭 때리기 · 우클릭 막기 · Esc 커서'
-      : '🖱️ PC · 좌클릭 때리기 · 우클릭 막기 · Esc 커서';
+      ? '🖱️ 마우스 잠김 · 좌클릭 베기 · 우클릭 막기 · Q 스킬 · Esc 커서'
+      : '🖱️ PC · 좌클릭 베기 · 우클릭 막기 · Q 스킬 · 1·2·3 마법 · Esc 커서';
     el.classList.add('is-on');
     clearTimeout(this._pcHintT);
     this._pcHintT = setTimeout(() => el.classList.remove('is-on'), ms || 20000);
@@ -1504,6 +1567,18 @@ class App {
       if (!this.spectate) this._enterSpectate();
       const s = this.spectate;
       const mx = this.input.mx || 0, mz = this.input.mz || 0;
+      /* 🖥️ PC — 조이스틱이 없는 화면에서는 WASD 로 관전 카메라를 난다 */
+      if (this.inputMode === 'pc' && this.keys) {
+        const kx = (this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0);
+        const kz = (this.keys.KeyW ? 1 : 0) - (this.keys.KeyS ? 1 : 0);
+        if (kx || kz) {
+          this._spectateIdle = 0;
+          this.autoSpectate = false;
+          const d = joyToWorld(s.yaw, kx, kz);
+          s.x += d.x * 20 * dt;
+          s.z += d.z * 20 * dt;
+        }
+      }
       const mag = Math.min(1, Math.hypot(mx, mz));
       if (mag > 0.06) {
         this._spectateIdle = 0;
@@ -2042,6 +2117,25 @@ window.BA = {
   mouse: () => ({
     locked: document.pointerLockElement === document.getElementById('gl'),
     isMouseDevice: app._isMouseDevice(),
+    /* 🖥️ 입력 모드·터치 조작 표시 여부 (PC 화면 터치 버튼 숨김 검증용) */
+    inputMode: app.inputMode,
+    touchControls: (() => {
+      const shown = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return false;
+        const cs = getComputedStyle(el);
+        /* display 는 부모에서 상속되지 않아, 숨은 조상(#battle .actions)까지 보려면
+           실제로 그려지는 상자(getClientRects)가 있는지까지 본다 */
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && el.getClientRects().length > 0;
+      };
+      return {
+        joy: shown('#battle .joy'),
+        actions: shown('#battle .actions'),
+        attack: shown('#attackBtn'),
+        guard: shown('#guardBtn'),
+        skill: shown('#skillBtn')
+      };
+    })(),
     down: { atk: !!(app.mouse && app.mouse.atk), guard: !!(app.mouse && app.mouse.guard) },
     attack: !!app.attackHeld, inputAttack: !!app.input.attack, guard: !!app.input.guard,
     guardMinT: +((app.guardMinT || 0)).toFixed(3),

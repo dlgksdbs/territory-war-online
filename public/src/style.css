@@ -448,6 +448,13 @@ html.is-pseudo-fullscreen body { height: 100dvh; height: var(--ba-vh, 100dvh); }
 }
 
 .actions { position: absolute; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: flex-end; gap: 10px; pointer-events: none; }
+/* 🖥️ PC(마우스·키보드) — 모바일 온스크린 조작(조이스틱·베기·막기·스킬·마법)은 두지 않는다.
+   2026-12-03 요청: "컴터로 하면 버튼 안 뜨게"
+   · 폰·태블릿(#app.is-touch)은 지금처럼 그대로 보인다.
+   · 터치 노트북은 마지막으로 쓴 입력을 따라 클래스가 바뀐다 (main.js _applyInputMode).
+   · 우측 상단 공용 버튼(시점·전체화면·메뉴)·HUD·PC 안내 배지는 PC 에서도 그대로다. */
+#app.is-pc #battle .joy,
+#app.is-pc #battle .actions { display: none; }
 .spell-wheel { display: flex; gap: 7px; pointer-events: auto; }
 .spell-btn {
   position: relative; width: 52px; height: 52px; border-radius: 50%; overflow: hidden;

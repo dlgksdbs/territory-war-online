@@ -102,6 +102,29 @@ const CHROME = '/workspace/.cache/puppeteer/chrome/linux-148.0.7778.97/chrome-li
 
   ok('PC(마우스) 화면으로 인식된다', (await m()).isMouseDevice === true, await m());
 
+  /* ---- 🖥️ 요청: "컴터로 하면 버튼 안 뜨게" — PC 에는 모바일 온스크린 조작이 없다 ---- */
+  const pcUi = await m();
+  ok('PC — 조이스틱·베기·막기 터치 버튼이 화면에 없다', pcUi.inputMode === 'pc' &&
+    pcUi.touchControls.joy === false && pcUi.touchControls.actions === false &&
+    pcUi.touchControls.attack === false && pcUi.touchControls.guard === false &&
+    pcUi.touchControls.skill === false, pcUi.touchControls);
+  const pcKeep = await page.evaluate(() => {
+    const d = (id) => getComputedStyle(document.getElementById(id)).display;
+    const r = (id) => document.getElementById(id).getBoundingClientRect();
+    return {
+      app: document.getElementById('app').className,
+      cam: d('camBtn'), fs: d('fsBtn'), menu: d('menuBtn'),
+      hp: r('hpText').height, score: d('battle'),
+      joyBox: r('joy').height, actionsBox: r('actions').height
+    };
+  });
+  ok('PC — 시점·전체화면·메뉴 버튼과 HUD 는 그대로 남는다',
+    /is-pc/.test(pcKeep.app) && pcKeep.cam !== 'none' && pcKeep.fs !== 'none' && pcKeep.menu !== 'none' &&
+    pcKeep.hp > 0, pcKeep);
+  ok('PC — 터치 버튼 자리는 화면에서 완전히 빠진다', pcKeep.joyBox === 0 && pcKeep.actionsBox === 0,
+    { joy: pcKeep.joyBox, actions: pcKeep.actionsBox });
+  await shot('00-pc-no-touch-controls');
+
   /* ---- 첫 좌클릭: 잠금 + 때리기 ---- */
   await page.mouse.move(640, 400);
   await page.mouse.down({ button: 'left' });
@@ -238,6 +261,20 @@ const CHROME = '/workspace/.cache/puppeteer/chrome/linux-148.0.7778.97/chrome-li
   });
   await sleep(200);
   ok('터치 이벤트는 마우스 공격 경로를 타지 않는다', touchLeak.down.atk === false, touchLeak);
+  /* ---- 🖥️ 터치 노트북 — 손가락으로 누르면 터치 버튼이 돌아오고, 마우스로 누르면 다시 숨는다 ---- */
+  ok('터치 입력이면 터치 모드로 바뀐다 — 버튼이 다시 보인다',
+    touchLeak.inputMode === 'touch' && touchLeak.touchControls.joy === true &&
+    touchLeak.touchControls.attack === true && touchLeak.touchControls.actions === true,
+    { mode: touchLeak.inputMode, ui: touchLeak.touchControls });
+  await page.mouse.move(640, 400);
+  await page.mouse.down({ button: 'left' });
+  await sleep(150);
+  await page.mouse.up({ button: 'left' });
+  await sleep(300);
+  const backPc = await m();
+  ok('마우스로 누르면 다시 PC 모드 — 터치 버튼이 사라진다',
+    backPc.inputMode === 'pc' && backPc.touchControls.joy === false && backPc.touchControls.actions === false,
+    { mode: backPc.inputMode, ui: backPc.touchControls });
   const ctxHome = await page.evaluate(() => {
     window.BA.home();
     const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
@@ -386,12 +423,19 @@ const CHROME = '/workspace/.cache/puppeteer/chrome/linux-148.0.7778.97/chrome-li
     await sleep(500);
   }
   ok('폰에서는 마우스 화면으로 인식하지 않는다', (await p3.evaluate(() => window.BA.mouse())).isMouseDevice === false);
+  const phoneHome = await p3.evaluate(() => window.BA.mouse());
+  ok('폰 — 터치 모드로 판별된다', phoneHome.inputMode === 'touch', { mode: phoneHome.inputMode });
   await p3.evaluate(() => window.BA.redeem('2012'));
   await sleep(300);
   await p3.evaluate(() => window.BA.start({ cls: 'soldier', ally: 2, enemy: 2 }));
   await p3.waitForFunction(() => window.BA.state() && window.BA.state().state === 'battle', { timeout: 60000 });
   await sleep(1000);
   ok('폰 전장에는 PC 안내가 뜨지 않는다', (await p3.evaluate(() => window.BA.mouse())).hint === false);
+  const phoneUi = await p3.evaluate(() => window.BA.mouse());
+  ok('폰 전장 — 조이스틱·베기·막기 버튼이 그대로 보인다',
+    phoneUi.touchControls.joy === true && phoneUi.touchControls.actions === true &&
+    phoneUi.touchControls.attack === true && phoneUi.touchControls.guard === true,
+    phoneUi.touchControls);
   const cdp = await p3.createCDPSession();
   const rect = await p3.evaluate(() => {
     const r = document.getElementById('attackBtn').getBoundingClientRect();

@@ -134,6 +134,7 @@ const get = (u) => new Promise((res, rej) => {
   /* 우클릭 막기 (PVP 규칙) */
   const g = await p2.evaluate(() => {
     const c = window.BA.pvp.client; const p = window.BA.battle.player;
+    window.BA.app.paused = false;          // 스크린샷용 일시정지 해제 (입력은 전장이 '진행 중'일 때만 받는다)
     p.dead = false; p.hp = p.maxHp; c.guardCd = 0;
     document.getElementById('gl').dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', button: 2, bubbles: true, cancelable: true, clientX: 640, clientY: 400 }));
     const on = { active: c.guardActive, input: window.BA.app.input.guard, cd: +c.guardCd.toFixed(2) };

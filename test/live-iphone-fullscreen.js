@@ -73,15 +73,32 @@ function ok(name, cond, extra) {
     lobby: document.getElementById('fsLobbyBtn') ? document.getElementById('fsLobbyBtn').getAttribute('aria-pressed') : null,
     battle: document.getElementById('fsBtn').getAttribute('aria-pressed'),
     label: document.getElementById('fsHomeBtn').getAttribute('aria-label'),
-    appH: Math.round(document.getElementById('app').getBoundingClientRect().height)
+    appH: Math.round(document.getElementById('app').getBoundingClientRect().height),
+    doc: (function () { const d = document.documentElement; return { y: Math.round(window.scrollY), room: d.scrollHeight - d.clientHeight }; })(),
+    hint: (function () { const h = document.getElementById('fsHint'); return h ? h.classList.contains('is-on') : false; })()
   }));
+
+  /* 0. 🏠 라이브에 홈 화면 추가(PWA) 준비물이 올라갔는가 */
+  const pwa = await page.evaluate(async () => {
+    const meta = (n) => { const m = document.querySelector('meta[name="' + n + '"]'); return m ? m.content : null; };
+    const link = document.querySelector('link[rel="manifest"]');
+    const man = link ? link.getAttribute('href') : null;
+    let display = null, status = 0;
+    try { const r = await fetch(man, { cache: 'no-store' }); status = r.status; if (r.ok) display = (await r.json()).display; } catch (e) { /* noop */ }
+    return { statusBar: meta('apple-mobile-web-app-status-bar-style'), title: meta('apple-mobile-web-app-title'), manifest: man, status, display };
+  });
+  ok('🏠 라이브 — 홈 화면에 추가 메타·매니페스트(전체화면)가 배포됐다',
+    pwa.statusBar === 'black-translucent' && !!pwa.title && pwa.status === 200 && /fullscreen|standalone/.test(String(pwa.display)), pwa);
 
   /* 1. 홈 */
   await page.click('#fsHomeBtn');
-  await sleep(700);
+  await sleep(1500);
   const s1 = await state();
   ok('📱 라이브 홈 — ⛶ 를 누르면 아이폰에서도 전체화면(의사 전체화면)으로 들어간다',
     s1.on === true && s1.pseudo && s1.appPseudo && s1.appFs && s1.home === 'true' && /끄기/.test(s1.label) && s1.appH >= 800, s1);
+  ok('🍎 라이브 — 사파리 바를 접으려 문서가 실제로 스크롤된다 (예전엔 fixed 라 0)',
+    s1.doc.room >= 80 && s1.doc.y >= 40, s1.doc);
+  ok('📱 라이브 — 처음 전체화면에서 「홈 화면에 추가」 안내가 뜬다', s1.hint === true, { hint: s1.hint });
   await page.screenshot({ path: path.join(SHOTS, '01-live-home-pseudo-fullscreen.png') });
   await page.click('#fsHomeBtn');
   await sleep(500);

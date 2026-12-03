@@ -161,9 +161,14 @@ function ok(name, cond, extra) {
   const oct = await page.evaluate(() => window.BA.oct());
   ok('🥊 라이브 옥타곤 전투 — 전체화면 상태가 그대로 유지된다 (HUD ⛶ 포함)',
     froze && s4.on === true && s4.pseudo && s4.battle === 'true' && oct && oct.apothem === 15, { oct: oct && oct.floor, s4: { on: s4.on, battle: s4.battle } });
-  ok('🧽 라이브 매트·받침이 무광이다 (roughness 0.99/0.98 · metalness 0 · envMap ≤ 0.1)',
-    oct && oct.floor && oct.floor.mat.roughness >= 0.95 && oct.floor.mat.metalness === 0 && oct.floor.mat.env <= 0.1 &&
-    oct.floor.base.roughness >= 0.95 && oct.floor.base.metalness === 0 && oct.floor.base.env <= 0.1, oct && oct.floor);
+  /* 🖤 2026-11-29 "바닥을 그냥 검은 색으로" — 매트·받침은 이제 무조명 MeshBasicMaterial.
+     조명을 받지 않으므로 반사가 있을 수 없다 (로컬 mobile-fullscreen.js 와 같은 기준). */
+  const matteFloor = (f) => !!f && (f.mat.type === 'MeshBasicMaterial' ||
+    ((f.mat.roughness || 0) >= 0.95 && (f.mat.metalness || 0) === 0 && (f.mat.env || 0) <= 0.1)) &&
+    (f.base.type === 'MeshBasicMaterial' ||
+      ((f.base.roughness || 0) >= 0.95 && (f.base.metalness || 0) === 0 && (f.base.env || 0) <= 0.1));
+  ok('🧽 라이브 매트·받침이 무광이다 (무조명 단색 · 표준재질이면 roughness ≥ 0.95)',
+    matteFloor(oct && oct.floor), oct && oct.floor);
 
   /* 매트를 내려다본 화면 — 유닛·이펙트·피격 연출만 걷어 낸다 (HUD 는 그대로) */
   await page.evaluate(() => {

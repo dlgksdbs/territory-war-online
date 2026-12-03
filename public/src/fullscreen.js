@@ -3,11 +3,16 @@
    -----------------------------------------------------------------------------
    · 표준 Fullscreen API 와 webkit 접두어 API 를 같은 코드로 다룬다.
    · 🍎 아이폰 사파리는 요소 전체화면(requestFullscreen / webkitRequestFullscreen)이
-     아예 없다(fullscreenEnabled === false). 예전엔 여기서 토스트만 띄우고 끝나서
-     폰에서는 전체화면 버튼이 아무 일도 하지 않았다 — 이제는 그런 환경에서
-     '의사 전체화면(pseudo-fullscreen)'으로 바로 들어간다:
-       html·body·#app 에 is-pseudo-fullscreen 클래스 → position:fixed; inset:0;
-       높이 100dvh(주소창 실제 보이는 높이), 주소창을 위로 밀어 올린다.
+     아예 없다(fullscreenEnabled === false). 그런 환경에서는 '의사 전체화면
+     (pseudo-fullscreen)'으로 들어간다:
+       html·#app 에 is-pseudo-fullscreen → #app 은 position:fixed; inset:0;
+       높이는 visualViewport(실제로 보이는 영역) 기준 → 주소창이 접히면 같이 넓어진다.
+   · 🍎 2026-12-04 아이폰 정밀 개선:
+       - 예전 CSS 는 html·body 를 position:fixed + overflow:hidden 으로 잠가서
+         window.scrollTo(0,1) 이 아무 일도 못 했다 → 사파리 상·하단 바가 그대로 남았다.
+         이제 의사 전체화면에서만 body 에 120px 스크롤 여유를 주고 그만큼 아래로 밀어
+         사파리 바를 접는다 (#app 은 fixed 라 보이는 화면은 움직이지 않는다).
+       - 홈 화면에 추가(standalone)로 실행되면 그 자체가 진짜 전체화면이다 → isFullscreen().
    · 버튼 상태(aria-pressed · 아이콘 · 라벨)는 실제 전체화면과 똑같이 바뀌고,
      다시 누르면 해제된다. 전체화면·의사 전체화면 둘 다 '켜짐'으로 본다.
    · API 를 막는 환경(인앱 브라우저 · 헤드리스)에서도 예외를 던지지 않는다.
@@ -17,8 +22,12 @@ const CHANGE_EVENTS = ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscr
 const ERROR_EVENTS = ['fullscreenerror', 'webkitfullscreenerror', 'mozfullscreenerror', 'MSFullscreenError'];
 const PSEUDO_CLASS = 'is-pseudo-fullscreen';
 const VH_VAR = '--ba-vh';
+/* 의사 전체화면에서 확보하는 스크롤 여유 — 사파리가 상·하단 바를 접으려면 문서가
+   조금은 스크롤돼야 한다. #app 은 fixed 라서 이 여백은 화면에 보이지 않는다. */
+const SCROLL_ROOM = 120;
 
 let pseudo = false;                    // 의사 전체화면 중인가
+let onceNudge = null;                  // 의사 전체화면 첫 터치에서 한 번 더 밀어 주는 리스너 정리
 const syncers = new Set();             // 버튼 상태를 다시 칠할 토글들
 
 function root() {
@@ -32,14 +41,37 @@ function nativeFullscreen() {
     d.webkitIsFullScreen === true || d.mozFullScreen === true || d.msFullscreen === true);
 }
 
+/* 🍎 아이폰·아이패드인가 (아이패드 13+ 의 데스크톱 UA 포함) */
+export function isIOS() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iPad|iPhone|iPod/.test(ua)) return true;
+  return /Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1;
+}
+
+/* 🏠 홈 화면에 추가해서 실행 중인가 — 그 자체가 상·하단 바 없는 진짜 전체화면 */
+export function isStandalone() {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.navigator.standalone === true) return true;      // iOS 사파리 전용 플래그
+    const mq = window.matchMedia;
+    if (typeof mq === 'function') {
+      if (mq('(display-mode: standalone)').matches) return true;
+      if (mq('(display-mode: fullscreen)').matches) return true;
+      if (mq('(display-mode: minimal-ui)').matches) return true;
+    }
+  } catch (e) { /* noop */ }
+  return false;
+}
+
 export function fullscreenElement() {
   const d = document;
   return d.fullscreenElement || d.webkitFullscreenElement || d.mozFullScreenElement || d.msFullscreenElement || null;
 }
 
-/* 화면이 '전체화면'인가 — 브라우저 전체화면 + 의사 전체화면 */
+/* 화면이 '전체화면'인가 — 브라우저 전체화면 + 의사 전체화면 + 홈 화면 앱(standalone) */
 export function isFullscreen() {
-  return nativeFullscreen() || pseudo;
+  return nativeFullscreen() || pseudo || isStandalone();
 }
 
 /* 의사 전체화면(아이폰) 중인가 */
@@ -100,6 +132,23 @@ function syncViewportVar() {
   }
 }
 
+/* body 에 스크롤 여유를 두고 아래로 밀어 사파리 상·하단 바를 접는다.
+   · 다시 위로 올리면 바가 되살아나므로 절대 scrollTo(0,0) 으로 되돌리지 않는다 (아래로만).
+   · 한 번에 크게 밀면 iOS 가 맨 아래로 튕긴 것으로 보고 되돌리기도 해서 두 단계로 민다. */
+function nudgeAddressBar() {
+  const go = (y) => { try { window.scrollTo(0, y); } catch (e) { /* noop */ } };
+  const step = () => {
+    const d = document.documentElement;
+    const room = d ? Math.max(0, d.scrollHeight - d.clientHeight) : 0;
+    if (!room) return;
+    const target = Math.min(SCROLL_ROOM - 24, room);
+    if ((window.scrollY || 0) < target) go(target);
+  };
+  step();
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+  setTimeout(step, 120);
+}
+
 function paintAll() {
   for (const fn of syncers) {
     try { fn(); } catch (e) { /* 한 토글이 실패해도 다른 버튼은 맞춘다 */ }
@@ -107,11 +156,6 @@ function paintAll() {
 }
 
 /* 사파리 주소창을 위로 밀어 화면을 넓게 쓴다 (주소창은 스크롤할 때만 접힌다) */
-function nudgeAddressBar() {
-  try { window.scrollTo(0, 1); } catch (e) { /* noop */ }
-  try { window.scrollTo({ top: 1, left: 0, behavior: 'instant' }); } catch (e) { /* noop */ }
-}
-
 function enterPseudo() {
   if (typeof document === 'undefined') return;
   pseudo = true;
@@ -124,19 +168,38 @@ function enterPseudo() {
   nudgeAddressBar();
   /* 주소창이 접히거나 돌려 볼 때 높이가 달라지면 캔버스를 다시 맞춘다 */
   setTimeout(() => { syncViewportVar(); nudgeAddressBar(); paintAll(); }, 260);
-  setTimeout(() => { syncViewportVar(); paintAll(); }, 620);
+  setTimeout(() => { syncViewportVar(); nudgeAddressBar(); paintAll(); }, 620);
+  setTimeout(() => { syncViewportVar(); paintAll(); }, 1100);
   paintAll();
+  /* 화면을 처음 만질 때 한 번 더 밀어 준다 — iOS 는 실제 터치 뒤에 바를 접는 경우가 있다 */
+  if (!onceNudge) {
+    const once = () => {
+      window.removeEventListener('pointerdown', once, true);
+      window.removeEventListener('touchstart', once, true);
+      onceNudge = null;
+      if (pseudo) setTimeout(nudgeAddressBar, 60);
+    };
+    window.addEventListener('pointerdown', once, true);
+    window.addEventListener('touchstart', once, true);
+    onceNudge = () => {
+      window.removeEventListener('pointerdown', once, true);
+      window.removeEventListener('touchstart', once, true);
+      onceNudge = null;
+    };
+  }
 }
 
 function exitPseudo() {
   if (typeof document === 'undefined') return;
   pseudo = false;
+  if (onceNudge) onceNudge();
   const targets = [document.documentElement, document.body, document.getElementById('app')];
   for (const el of targets) {
     if (!el) continue;
     el.classList.remove(PSEUDO_CLASS);
   }
   try { window.scrollTo(0, 0); } catch (e) { /* noop */ }
+  syncViewportVar();
   paintAll();
 }
 

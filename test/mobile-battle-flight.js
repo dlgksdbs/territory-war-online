@@ -789,7 +789,9 @@ function ok(name, cond, extra) {
     const model = app.vm.models[p.cls] || app.vm.models.soldier;
     const armVisible = !!(model.userData.armGroup && model.userData.armGroup.visible !== false);
     app.updateCamera(1 / 60);
-    const eye = +app.cam.position.y.toFixed(2);
+    /* 지면 높이(p.y)를 뺀 '눈까지의 높이'로 비교한다 — 지형 위에 서 있으면
+       카메라 절대 y 는 지면만큼 낮다 (예전엔 지형이 낮은 자리에서 실패했다). */
+    const eye = +(app.cam.position.y - (p.y || 0)).toFixed(2);
     const spec = window.BA.specs().classes[p.cls];
     return { armVisible, eye, viewEye: spec.viewEye, handSwap: app.vm.handSwap || 0, limp: app.vm.limp || 0 };
   });

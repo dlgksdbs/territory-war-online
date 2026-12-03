@@ -84,7 +84,11 @@ function ok(name, cond, extra) {
   await page.evaluate(() => window.BA.redeem('2012'));
   await sleep(500);
 
-  const shot = async (tag) => { await page.screenshot({ path: path.join(SHOTS, tag + '.png') }); };
+  const shot = async (tag) => {
+    /* page.click 은 마우스 이벤트라 PC 모드로 바뀐다 — 아이폰 스크린샷은 터치 모드로 되돌리고 찍는다 */
+    await page.evaluate(() => { try { window.BA.app._applyInputMode('touch'); } catch (e) { /* noop */ } }).catch(() => {});
+    await page.screenshot({ path: path.join(SHOTS, tag + '.png') });
+  };
   const fsState = () => page.evaluate(() => ({
     isOn: window.BA.fullscreen.isOn(),
     supported: window.BA.fullscreen.supported(),
@@ -97,14 +101,60 @@ function ok(name, cond, extra) {
     battlePressed: document.getElementById('fsBtn').getAttribute('aria-pressed'),
     label: document.getElementById('fsHomeBtn').getAttribute('aria-label'),
     pos: getComputedStyle(document.documentElement).position,
+    appPos: getComputedStyle(document.getElementById('app')).position,
     appH: Math.round(document.getElementById('app').getBoundingClientRect().height),
     appW: Math.round(document.getElementById('app').getBoundingClientRect().width),
     win: { w: window.innerWidth, h: window.innerHeight },
+    /* 🍎 scrollTo 가 먹히는 문서인가 — 예전엔 fixed+overflow:hidden 이라 0 이었다 */
+    doc: (function () {
+      const d = document.documentElement;
+      return {
+        y: Math.round(window.scrollY),
+        sh: d.scrollHeight, ch: d.clientHeight,
+        room: d.scrollHeight - d.clientHeight,
+        bodyH: Math.round(document.body.getBoundingClientRect().height)
+      };
+    })(),
+    hint: (function () { const h = document.getElementById('fsHint'); return h ? { on: h.classList.contains('is-on'), text: h.textContent.replace(/\s+/g, ' ').trim() } : null; })(),
     canvas: (function () { const c = document.getElementById('gl'); const r = c.getBoundingClientRect(); return { w: c.width, h: c.height, cw: Math.round(r.width), ch: Math.round(r.height) }; })()
   }));
 
   console.log('▶ 📱 아이폰(전체화면 API 없음) — 의사 전체화면 · 바닥 무광 (390×844)');
 
+  /* ===== 0. 🏠 홈 화면에 추가(PWA) 준비물 ===== */
+  const pwa = await page.evaluate(async () => {
+    const meta = (n) => { const m = document.querySelector('meta[name="' + n + '"]'); return m ? m.content : null; };
+    const link = (r) => { const l = document.querySelector('link[rel="' + r + '"]'); return l ? l.getAttribute('href') : null; };
+    const vp = meta('viewport') || '';
+    const man = link('manifest');
+    let manifest = null, status = 0;
+    try {
+      const res = await fetch(man, { cache: 'no-store' });
+      status = res.status;
+      if (res.ok) manifest = await res.json();
+    } catch (e) { /* noop */ }
+    const iconRes = await fetch('/icon-192.png', { method: 'HEAD' }).then((r) => r.status).catch(() => 0);
+    return {
+      capable: meta('apple-mobile-web-app-capable'),
+      capableStd: meta('mobile-web-app-capable'),
+      statusBar: meta('apple-mobile-web-app-status-bar-style'),
+      appleTitle: meta('apple-mobile-web-app-title'),
+      viewportFit: /viewport-fit=cover/.test(vp), vp,
+      manifestHref: man, manifestStatus: status, manifest,
+      appleIcon: link('apple-touch-icon'),
+      iconStatus: iconRes
+    };
+  });
+  ok('🏠 아이폰 홈 화면 추가 메타가 모두 있다 (capable · black-translucent · title)',
+    pwa.capable === 'yes' && pwa.capableStd === 'yes' && pwa.statusBar === 'black-translucent' && !!pwa.appleTitle, pwa);
+  ok('🏠 홈 화면으로 열 때 진짜 전체화면(standalone/fullscreen) + 아이콘',
+    pwa.manifestStatus === 200 && !!pwa.manifest && /standalone|fullscreen/.test(pwa.manifest.display) &&
+    /fullscreen/.test((pwa.manifest.display_override || []).join(',')) &&
+    Array.isArray(pwa.manifest.icons) && pwa.manifest.icons.length >= 2 && pwa.iconStatus === 200, {
+      status: pwa.manifestStatus, display: pwa.manifest && pwa.manifest.display, name: pwa.manifest && pwa.manifest.name,
+      icons: pwa.manifest && pwa.manifest.icons.length, iconStatus: pwa.iconStatus
+    });
+  ok('🏠 노치까지 덮는 viewport-fit=cover · apple-touch-icon', pwa.viewportFit && !!pwa.appleIcon, { vp: pwa.vp, icon: pwa.appleIcon });
   /* ===== 1. 홈 ===== */
   const home = await page.evaluate(() => {
     const b = document.getElementById('fsHomeBtn');
@@ -119,21 +169,33 @@ function ok(name, cond, extra) {
   await sleep(700);
   const on1 = await fsState();
   ok('📱 홈에서 ⛶ 를 누르면 의사 전체화면으로 들어간다 (html·body·#app)',
-    on1.isOn === true && on1.pseudo && on1.bodyPseudo && on1.appPseudo && on1.pos === 'fixed',
-    { isOn: on1.isOn, pseudo: on1.pseudo, pos: on1.pos });
+    on1.isOn === true && on1.pseudo && on1.bodyPseudo && on1.appPseudo && on1.appPos === 'fixed',
+    { isOn: on1.isOn, pseudo: on1.pseudo, appPos: on1.appPos });
+  ok('🍎 사파리가 바를 접을 수 있게 문서가 스크롤된다 (fixed+overflow:hidden 아님 · 실제로 밀렸다)',
+    on1.pos !== 'fixed' && on1.doc.room >= 80 && on1.doc.y >= 40 && on1.doc.y <= on1.doc.room,
+    on1.doc);
   ok('📱 버튼이 전체화면과 똑같이 바뀐다 (aria-pressed=true · 라벨 · 아이콘 색)',
     on1.homePressed === 'true' && on1.battlePressed === 'true' && /끄기/.test(on1.label),
     { home: on1.homePressed, battle: on1.battlePressed, label: on1.label });
   ok('📱 의사 전체화면에서도 HUD 는 전체화면 상태로 커진다 (#app.is-fullscreen)', on1.appFs === true);
   ok('📱 화면이 보이는 영역을 꽉 채운다 (390×844)', on1.appW === 390 && on1.appH >= 800 && on1.win.w === 390,
     { appW: on1.appW, appH: on1.appH, win: on1.win });
+  /* 📱 한 번만 뜨는 '홈 화면에 추가' 안내 */
+  await page.waitForFunction(() => { const h = document.getElementById('fsHint'); return h && h.classList.contains('is-on'); }, { timeout: 5000 })
+    .catch(() => {});
+  const hint = await fsState();
+  ok('📱 첫 전체화면에서만 「홈 화면에 추가」 안내가 게임을 가리지 않게 뜬다',
+    !!hint.hint && hint.hint.on && /홈 화면에 추가/.test(hint.hint.text), hint.hint);
+  ok('📱 안내는 기기당 1회로 기억된다 (localStorage)',
+    await page.evaluate(() => localStorage.getItem('ba.fsHint.v1') === '1'));
   await shot('01-home-pseudo-fullscreen');
 
   await page.click('#fsHomeBtn');
   await sleep(600);
   const off1 = await fsState();
-  ok('📱 다시 누르면 전체화면이 해제된다', off1.isOn === false && !off1.pseudo && !off1.appPseudo && off1.pos === 'static',
-    { isOn: off1.isOn, pos: off1.pos });
+  ok('📱 다시 누르면 전체화면이 해제된다', off1.isOn === false && !off1.pseudo && !off1.appPseudo && off1.appPos === 'fixed',
+    { isOn: off1.isOn, appPos: off1.appPos });
+  ok('📱 해제하면 스크롤 여유가 사라지고 안내도 함께 닫힌다', off1.doc.room < 20 && !off1.hint, off1.doc);
   ok('📱 버튼도 원래대로 돌아온다', off1.homePressed === 'false' && off1.battlePressed === 'false' && /^전체화면$/.test(off1.label), off1.label);
   await shot('02-home-normal');
 
@@ -215,6 +277,45 @@ function ok(name, cond, extra) {
     on3.isOn === true && on3.pseudo && on3.battlePressed === 'true' &&
     on3.canvas.cw === 390 && on3.canvas.ch === 844 && on3.canvas.w === 390 && on3.canvas.h === 844,
     { on: on3.isOn, canvas: on3.canvas });
+
+  /* ===== 3.5 📐 아이폰 가로(844×390) — HUD 가 잘리거나 겹치지 않는가 ===== */
+  /* puppeteer 의 page.click 은 마우스 이벤트라 PC 모드로 바뀌어 터치 버튼이 숨는다 —
+     실제 아이폰처럼 터치 모드로 되돌리고 잰다. */
+  await page.evaluate(() => window.BA.app._applyInputMode('touch'));
+  await page.setViewport({ width: 844, height: 390, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+  await sleep(1200);
+  const land = await page.evaluate(() => {
+    const r = (sel) => {
+      const e = document.querySelector(sel);
+      if (!e) return null;
+      const b = e.getBoundingClientRect();
+      return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), right: Math.round(b.right), bottom: Math.round(b.bottom), disp: getComputedStyle(e).display };
+    };
+    const inter = (a, b) => (!a || !b ? 0 : Math.max(0, Math.min(a.right, b.right) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y)));
+    const joy = r('#joy'), acts = r('.actions'), top = r('.hud-top'), fsb = r('#fsBtn');
+    const c = document.getElementById('gl'); const cb = c.getBoundingClientRect();
+    return {
+      joy, acts, top, fsb, gap: inter(joy, acts),
+      win: { w: window.innerWidth, h: window.innerHeight },
+      canvas: { cw: Math.round(cb.width), ch: Math.round(cb.height), w: c.width, h: c.height },
+      hintBattle: (function () { const h = document.getElementById('fsHint'); return h ? h.className : null; })()
+    };
+  });
+  ok('📐 가로 844×390 — 조이스틱·액션·상단 HUD·⛶ 가 모두 화면 안에 있다',
+    land.joy && land.acts && land.top && land.fsb &&
+    land.joy.x >= 0 && land.joy.y >= 0 && land.joy.bottom <= 390 && land.joy.right <= 844 &&
+    land.acts.x >= 0 && land.acts.right <= 844 && land.acts.bottom <= 390 &&
+    land.top.y >= 0 && land.top.right <= 844 && land.fsb.right <= 844 &&
+    land.joy.w >= 90 && land.acts.w >= 80, land);
+  ok('📐 가로에서 조이스틱과 액션 버튼이 겹치지 않는다', land.gap === 0, { gap: land.gap });
+  ok('📐 가로에서도 3D 캔버스가 화면을 꼭 채운다',
+    land.canvas.cw === 844 && land.canvas.ch === 390 && land.canvas.w === 844 && land.canvas.h === 390, land.canvas);
+  await shot('05-landscape-fullscreen');
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+  await sleep(1000);
+  const backPortrait = await fsState();
+  ok('📱 가로 → 세로로 돌려도 의사 전체화면과 캔버스가 그대로 맞는다',
+    backPortrait.isOn && backPortrait.canvas.cw === 390 && backPortrait.canvas.ch === 844, backPortrait.canvas);
 
   /* ===== 4. 🧽 바닥 무광 (재질) ===== */
   const mats = await page.evaluate(() => {
@@ -332,6 +433,32 @@ function ok(name, cond, extra) {
   await page.screenshot({ path: path.join(SHOTS, '04-floor-matte.png') });
 
   ok('콘솔 · 페이지 오류 0', errors.length === 0, errors.slice(0, 5));
+
+  /* ===== 6. 🏠 홈 화면에 추가(standalone) — 그 자체가 진짜 전체화면 ===== */
+  await page.evaluateOnNewDocument(() => {
+    try { Object.defineProperty(navigator, 'standalone', { get: () => true, configurable: true }); } catch (e) { /* noop */ }
+  });
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 });
+  for (let i = 0; i < 60; i++) {
+    if (await page.evaluate(() => !!(window.BA && window.BA.fullscreen)).catch(() => false)) break;
+    await sleep(500);
+  }
+  await sleep(400);
+  const sa = await page.evaluate(() => {
+    const b = document.getElementById('fsHomeBtn');
+    return {
+      standalone: document.documentElement.classList.contains('is-standalone'),
+      on: window.BA.fullscreen.isOn(),
+      fs: document.getElementById('app').classList.contains('is-fullscreen'),
+      btn: b ? getComputedStyle(b).display : null,
+      hint: !!document.getElementById('fsHint')
+    };
+  });
+  ok('🏠 홈 화면 앱(standalone)에서는 그 자체를 전체화면으로 본다 (#app.is-fullscreen)',
+    sa.standalone && sa.on === true && sa.fs === true, sa);
+  ok('🏠 standalone 에서는 의미 없는 ⛶ 버튼을 숨기고 안내도 띄우지 않는다',
+    sa.btn === 'none' && sa.hint === false, sa);
+  await shot('06-standalone-home');
 
   console.log('\n📱 아이폰 전체화면 · 🧽 바닥 무광 검증 통과 · ' + passed + '개');
   await browser.close();

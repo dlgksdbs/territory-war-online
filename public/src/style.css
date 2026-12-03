@@ -59,7 +59,7 @@ input[type=range] { -webkit-appearance: none; appearance: none; background: tran
 .home-inner {
   position: relative; z-index: 2; height: 100%;
   display: flex; flex-direction: column;
-  padding: calc(12px + env(safe-area-inset-top)) 14px calc(10px + env(safe-area-inset-bottom));
+  padding: calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
   max-width: 760px; margin: 0 auto;
 }
 .home-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 0 0 auto; }
@@ -85,7 +85,7 @@ input[type=range] { -webkit-appearance: none; appearance: none; background: tran
 .gb-unit { font-size: 9px; color: var(--muted); }
 .growth-badge em { font-style: normal; font-size: 10px; color: var(--gold); margin-left: 2px; }
 
-.home-scroll { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; padding: 8px 2px 10px; margin-top: 2px; -webkit-overflow-scrolling: touch; }
+.home-scroll { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; padding: 8px 2px 10px; margin-top: 2px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 
 .panel {
   position: relative; border: 1px solid rgba(255,255,255,.07); border-radius: 14px;
@@ -240,7 +240,8 @@ input[type=range] { -webkit-appearance: none; appearance: none; background: tran
 .hud, .hud * { touch-action: none; -webkit-touch-callout: none; }
 
 .hud-top {
-  position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 10px; right: 10px;
+  position: absolute; top: calc(8px + env(safe-area-inset-top));
+  left: calc(10px + env(safe-area-inset-left)); right: calc(10px + env(safe-area-inset-right));
   display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
 }
 .strength { display: flex; flex-direction: column; gap: 4px; width: 168px; }
@@ -289,6 +290,45 @@ input[type=range] { -webkit-appearance: none; appearance: none; background: tran
 .fs-btn[aria-pressed="true"] .fs-exit { display: block; }
 .fs-btn:active svg { transform: scale(.9); }
 
+/* 📱 아이폰 — 전체화면을 눌렀을 때 '홈 화면에 추가'를 한 번만 알려 주는 작은 안내
+   · 게임을 가리지 않게 7초 뒤 사라지고, 누르면 바로 닫힌다 (localStorage 로 1회)
+   · 전장에서는 상단 HUD 아래로 내려서 놓는다 */
+.fs-hint {
+  position: absolute; left: 50%; transform: translateX(-50%) translateY(-4px);
+  top: calc(66px + env(safe-area-inset-top));
+  width: min(332px, calc(100vw - 28px));
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 9px 10px 9px 11px; border-radius: 12px;
+  background: rgba(10, 12, 17, .94);
+  border: 1px solid rgba(232, 194, 122, .34);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .55);
+  color: #ecdfc6; font-size: 11.5px; line-height: 1.42; letter-spacing: .01em;
+  text-align: left; z-index: 80; opacity: 0; pointer-events: none;
+  transition: opacity .26s ease, transform .26s ease;
+}
+.fs-hint.is-on { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
+.fs-hint.is-battle { top: calc(102px + env(safe-area-inset-top)); }
+/* 홈에서는 흐름 안에 들어가 카드·버튼을 가리지 않는다 */
+.fs-hint.is-flow {
+  position: static; left: auto; top: auto; transform: none;
+  width: 100%; margin: 2px 0 8px; flex: 0 0 auto; opacity: 0;
+}
+.fs-hint.is-flow.is-on { opacity: 1; transform: none; }
+.fs-hint .fh-ico { flex: 0 0 auto; font-size: 15px; line-height: 1.15; }
+.fs-hint .fh-body { flex: 1 1 auto; min-width: 0; }
+.fs-hint b { color: #ffd98f; font-weight: 700; }
+.fs-hint .fh-sub { display: block; margin-top: 3px; font-size: 10px; color: #9aa6b6; }
+.fs-hint .fh-x {
+  flex: 0 0 auto; width: 20px; height: 20px; margin: -2px -3px 0 0; border-radius: 50%;
+  display: grid; place-items: center; color: #b9c3d1; font-size: 11px; line-height: 1;
+  background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .12);
+}
+.fs-hint .fh-x:active { background: rgba(232, 194, 122, .2); }
+@media (orientation: landscape) and (max-height: 520px) {
+  .fs-hint { top: calc(54px + env(safe-area-inset-top)); width: min(430px, calc(100vw - 32px)); font-size: 11px; }
+  .fs-hint.is-battle { top: calc(54px + env(safe-area-inset-top)); }
+}
+
 /* 🥊 PVP 대기실 머리의 전체화면 버튼 (나가기 옆) */
 .pl-head-btns { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .pl-head .fs-btn { width: 30px; height: 30px; padding: 0; border-radius: 9px; color: #cfe0f5; }
@@ -296,21 +336,33 @@ input[type=range] { -webkit-appearance: none; appearance: none; background: tran
 
 /* --------------------------------------------------------------------------
    🍎 의사 전체화면 — 아이폰 사파리처럼 요소 전체화면 API 가 없는 환경.
-   html·body·#app 을 화면에 고정하고 실제로 보이는 높이(--ba-vh)에 맞춘다.
-   · 100dvh 로 주소창이 접힌 높이를 쓰고, 변수가 있으면 그 값을 우선한다
+   · #app 만 화면에 고정하고, 실제로 보이는 높이(--ba-vh → visualViewport)에 맞춘다
+   · html/body 는 고정하지 않는다!  document 가 조금이라도 스크롤돼야 사파리가
+     상·하단 바를 접는다 (예전엔 fixed + overflow:hidden 이라 scrollTo 가 죽어 있었다).
+     body 에 120px 여유를 줘서 그만큼 아래로 민다 — #app 이 fixed 라 화면은 그대로다.
    · 노치·홈 인디케이터 자리는 각 컴포넌트의 env(safe-area-inset-*) 가 그대로 처리한다
    -------------------------------------------------------------------------- */
-html.is-pseudo-fullscreen,
-body.is-pseudo-fullscreen {
-  position: fixed; inset: 0; width: 100%; height: 100%; height: 100dvh;
-  overflow: hidden; overscroll-behavior: none; background: var(--bg);
+html.is-pseudo-fullscreen {
+  height: 100%; overflow-x: hidden; overflow-y: auto;
+  overscroll-behavior: none; background: var(--bg);
 }
-html.is-pseudo-fullscreen body { height: 100dvh; height: var(--ba-vh, 100dvh); }
+body.is-pseudo-fullscreen {
+  position: static;
+  height: calc(100% + 120px);
+  min-height: 0;
+  overflow: visible;
+  background: var(--bg);
+}
 #app.is-pseudo-fullscreen {
-  position: fixed; inset: 0; width: 100%; height: 100dvh; height: var(--ba-vh, 100dvh);
+  position: fixed; inset: 0;
+  width: 100%; height: 100%; height: 100dvh;
+  height: var(--ba-vh, 100dvh);
   overflow: hidden;
 }
 #app.is-pseudo-fullscreen #gl { width: 100%; height: 100%; }
+
+/* 🏠 홈 화면에 추가해서 연 앱(standalone)은 그 자체가 진짜 전체화면 — ⛶ 버튼은 숨긴다 */
+html.is-standalone .fs-btn { display: none; }
 
 .player-status {
   position: absolute; top: calc(58px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
@@ -432,7 +484,7 @@ html.is-pseudo-fullscreen body { height: 100dvh; height: var(--ba-vh, 100dvh); }
 
 .hud-bottom { position: absolute; inset: 0; pointer-events: none; }
 .joy {
-  position: absolute; left: 14px; bottom: calc(14px + env(safe-area-inset-bottom));
+  position: absolute; left: calc(14px + env(safe-area-inset-left)); bottom: calc(14px + env(safe-area-inset-bottom));
   width: 112px; height: 112px; border-radius: 50%; pointer-events: auto; touch-action: none;
   display: grid; place-items: center;
 }
@@ -447,7 +499,7 @@ html.is-pseudo-fullscreen body { height: 100dvh; height: var(--ba-vh, 100dvh); }
   transition: transform .06s linear;
 }
 
-.actions { position: absolute; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: flex-end; gap: 10px; pointer-events: none; }
+.actions { position: absolute; right: calc(14px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: flex-end; gap: 10px; pointer-events: none; }
 /* 🖥️ PC(마우스·키보드) — 모바일 온스크린 조작(조이스틱·베기·막기·스킬·마법)은 두지 않는다.
    2026-12-03 요청: "컴터로 하면 버튼 안 뜨게"
    · 폰·태블릿(#app.is-touch)은 지금처럼 그대로 보인다.
@@ -587,7 +639,7 @@ html.is-pseudo-fullscreen body { height: 100dvh; height: var(--ba-vh, 100dvh); }
 
 /* 가로 모드 */
 @media (orientation: landscape) and (max-height: 520px) {
-  .home-inner { max-width: 100%; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); }
+  .home-inner { max-width: 100%; padding: 6px calc(12px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); }
   .brand-mark { width: 34px; height: 34px; flex-basis: 34px; font-size: 18px; }
   .brand-text h1 { font-size: 15px; }
   .brand-text p { display: none; }
@@ -714,11 +766,11 @@ html.is-pseudo-fullscreen body { height: 100dvh; height: var(--ba-vh, 100dvh); }
   background: radial-gradient(120% 80% at 50% 0%, #1a2230 0%, #0a0d13 55%, #05070a 100%);
 }
 .hud-editor.is-on { display: flex; }
-.he-head { position: relative; flex: 0 0 auto; padding: calc(9px + env(safe-area-inset-top)) 14px 6px; }
+.he-head { position: relative; flex: 0 0 auto; padding: calc(9px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 6px calc(14px + env(safe-area-inset-left)); }
 .he-head h2 { margin: 0; padding-right: 42px; font-family: var(--serif); font-size: 14px; letter-spacing: .12em; color: #ffe6b4; }
 .he-head p { margin: 3px 0 0; font-size: 10px; color: #93a0b2; letter-spacing: .01em; }
 .he-close {
-  position: absolute; top: calc(7px + env(safe-area-inset-top)); right: 12px;
+  position: absolute; top: calc(7px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
   width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; padding: 0;
   border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .06);
   color: #e9e2d4; font-size: 13px;

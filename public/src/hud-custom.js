@@ -134,7 +134,12 @@ export function applyHudLayout(layout) {
   const ok = hasLayout(layout);
   battle.classList.toggle('is-hud-custom', ok);
   freeActions(document.getElementById('actions'), ok);
-  const vw = window.innerWidth || 1, vh = window.innerHeight || 1;
+  /* 🍎 화면 기준은 window.innerWidth/Height 가 아니라 실제 전장 상자(#battle)의 크기.
+     아이폰 사파리는 주소창·하단 바 때문에 innerHeight 가 보이는 화면보다 크고,
+     의사 전체화면에서는 그 차이가 더 벌어진다 — 비율로 놓는 버튼이 바 아래로 밀리던 원인. */
+  const br = battle.getBoundingClientRect();
+  const vw = Math.round(br.width) || window.innerWidth || 1;
+  const vh = Math.round(br.height) || window.innerHeight || 1;
   /* 두 번 적는다 — 첫 번째는 자리만 잡고(폭이 auto 인 마법 휠은 이때 자연 폭이 된다),
      두 번째에서 보이는 크기 기준으로 화면 안으로 클램프한다. */
   for (const id of SLOT_IDS) {

@@ -12,7 +12,7 @@ import { computePose, attackDuration, stepWalk } from './pose.js';
 import { FX } from './fx.js';
 import { ViewModel } from './viewmodel.js';
 import { Sfx } from './sfx.js';
-import { createFullscreenToggle, isFullscreen, fullscreenSupported } from './fullscreen.js';
+import { createFullscreenToggle, isFullscreen, isPseudoFullscreen, fullscreenSupported, isIOS, isStandalone } from './fullscreen.js';
 import { initHudLayout } from './hud-custom.js';
 import { loadProgress, saveProgress, rosterOf, rosterTotal, growthMult, growthLabel, playerSpec, powerIndex } from './config.js';
 import { SOLO_CODE, SOLO_UNLOCK_KEY, SOLO_LOCK_NOTE, SOLO_OPEN_NOTE, SOLO_BAD_NOTE, isValidSoloCode, loadSoloUnlocked, saveSoloUnlocked } from './redeem.js';
@@ -35,6 +35,7 @@ const LOOK_PITCH_SENS = 0.0054;  // 화면 드래그 1px 당 상하 회전(rad)
 const SPEC_SENS = 0.0079;        // 관전 카메라 좌우
 const SPEC_PITCH_SENS = 0.0062;  // 관전 카메라 상하
 const FS_SENS_BOOST = 1.27;      // 전체화면 보정 배율
+const FS_HINT_KEY = 'ba.fsHint.v1';   // 📱 아이폰 '홈 화면에 추가' 안내를 이미 보여 줬는지
 const lookSens = (base) => base * (isFullscreen() ? FS_SENS_BOOST : 1);
 /* 🖱️ PC 마우스(포인터 락) 시점 배율 — 화면 드래그 감도에 대한 비율.
    마우스는 화면을 끌지 않고도 계속 움직이므로 드래그보다 둔하게 두어야 FPS 감각이 맞는다. */
@@ -783,6 +784,8 @@ class App {
         this._toast(kind === 'unsupported' ? '이 브라우저에서는 전체화면을 쓸 수 없어요' : '전체화면 전환을 브라우저가 막았어요');
       }
     });
+    /* 🏠 홈 화면에 추가해서 연 앱은 그 자체가 진짜 전체화면 — ⛶ 는 숨긴다 (style.css) */
+    if (isStandalone()) document.documentElement.classList.add('is-standalone');
     for (const b of buttons) {
       if (!b) continue;
       b.addEventListener('click', (e) => {
@@ -790,8 +793,56 @@ class App {
         e.stopPropagation();
         if (this.sfx) { try { this.sfx.resume(); this.sfx.ui(); } catch (err) { /* 소리 없는 환경 */ } }
         this.fs.toggle();
+        /* 🍎 의사 전체화면이 켜졌으면, 사파리 바가 접힌 뒤에 한 번만 안내 */
+        setTimeout(() => { if (isFullscreen()) this._maybeFsHint(); }, 900);
       });
     }
+  }
+
+  /* 📱 아이폰 사파리 — 일반 탭에서는 주소창을 100% 없앨 수 없다.
+     홈 화면에 추가하면 진짜 전체화면(standalone)으로 열린다는 걸 한 번만 알려 준다.
+     · 기기당 1회(localStorage) · 7초 뒤 자동으로 · 누르면 바로 닫힘 · 전장에서는 HUD 아래 */
+  _maybeFsHint() {
+    if (!isIOS() || isStandalone() || !isPseudoFullscreen()) return;
+    if (this._fsHintShown) return;
+    try { if (localStorage.getItem(FS_HINT_KEY) === '1') return; } catch (e) { /* 사생활 보호 모드 */ }
+    this._fsHintShown = true;
+    try { localStorage.setItem(FS_HINT_KEY, '1'); } catch (e) { /* 저장 못 해도 안내는 보여 준다 */ }
+    const host = document.getElementById('app');
+    if (!host) return;
+    const old = document.getElementById('fsHint');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    const el = document.createElement('div');
+    el.id = 'fsHint';
+    /* 홈에서는 내용을 가리지 않게 흐름 안에 넣고(잠시 스크롤 영역이 조금 줄어든다),
+       전장·대기실에서는 HUD 아래 오버레이로 띄운다. */
+    const lobbyOn = !!document.querySelector('#pvpLobby.is-on');
+    const scrollHost = (!lobbyOn && this.state === 'home') ? document.querySelector('#home .home-scroll') : null;
+    el.className = 'fs-hint' + (scrollHost ? ' is-flow' : (this.state === 'battle' ? ' is-battle' : ''));
+    el.setAttribute('role', 'status');
+    el.innerHTML = '<span class="fh-ico">📱</span>' +
+      '<div class="fh-body"><b>공유 → 홈 화면에 추가</b>하면 주소창 없이 꽉 찬 화면으로 실행돼요' +
+      '<span class="fh-sub">한 번만 추가하면 다음부터는 진짜 전체화면</span></div>' +
+      '<button class="fh-x" type="button" aria-label="닫기">✕</button>';
+    if (scrollHost && scrollHost.parentNode) scrollHost.parentNode.insertBefore(el, scrollHost);
+    else host.appendChild(el);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => el.classList.add('is-on'));
+    else el.classList.add('is-on');
+    const close = () => {
+      clearTimeout(this._fsHintT);
+      el.classList.remove('is-on');
+      setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 320);
+    };
+    el.addEventListener('click', close, { once: true });
+    this._fsHintT = setTimeout(close, 7000);
+  }
+
+  _hideFsHint() {
+    const el = document.getElementById('fsHint');
+    if (!el) return;
+    clearTimeout(this._fsHintT);
+    el.classList.remove('is-on');
+    setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 320);
   }
 
   /* 전체화면 진입/해제 — 브라우저 창 크기가 바뀌는 중이라 여러 번 맞춰 준다 */
@@ -799,6 +850,7 @@ class App {
     /* HUD 배치·버튼 크기·시점 감도가 상태를 한 번에 알아보도록 #app 에도 표시한다 */
     const el = document.getElementById('app');
     if (el) el.classList.toggle('is-fullscreen', isFullscreen());
+    if (!isFullscreen()) this._hideFsHint();
     this.resize();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this.resize());
     clearTimeout(this._fsResizeT);

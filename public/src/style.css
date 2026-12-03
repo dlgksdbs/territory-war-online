@@ -345,7 +345,9 @@ input[type=range] { -webkit-appearance: none; appearance: none; background: tran
 html.is-pseudo-fullscreen {
   height: 100%; overflow-x: hidden; overflow-y: auto;
   overscroll-behavior: none; background: var(--bg);
+  scrollbar-width: none;
 }
+html.is-pseudo-fullscreen::-webkit-scrollbar { width: 0; height: 0; }
 body.is-pseudo-fullscreen {
   position: static;
   height: calc(100% + 120px);
